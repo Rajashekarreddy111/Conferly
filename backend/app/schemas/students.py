@@ -31,3 +31,10 @@ class StudentResponse(BaseModel):
 
 class StudentStatusUpdate(BaseModel):
     status: str
+
+class StudentBulkDeleteRequest(BaseModel):
+    studentIds: List[str]
+
+class StudentPasswordReset(BaseModel):
+    newPassword: str
+    confirmPassword: str

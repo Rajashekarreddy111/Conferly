@@ -71,7 +71,7 @@ async def cleanup_database():
         {
             "username": "medurimounika4",
             "email": "medurimounika4@gmail.com",
-            "name": "Mounika Meduri",
+            "name": "Sireesha Moturi",
             "role": "admin",
             "passwordHash": mounika_hash,
             "status": "Active"

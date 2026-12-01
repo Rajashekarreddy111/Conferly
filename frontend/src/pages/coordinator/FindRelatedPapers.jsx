@@ -19,6 +19,7 @@ import { DashboardLayout } from '../../components/layout/DashboardLayout';
 import { LoadingSpinner } from '../../components/common/LoadingSpinner';
 import { Modal } from '../../components/common/Modal';
 import { papersApi } from '../../api/papersApi';
+import { resolveFileUrl } from '../../api/apiClient';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
 import { formatDate } from '../../utils/dateUtils';
@@ -353,16 +354,31 @@ export const FindRelatedPapers = () => {
 
                             {/* Action */}
                             <td className="py-3.5 px-4 text-right whitespace-nowrap">
-                              <button
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  setSelectedPaper(res);
-                                }}
-                                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-jet-800 hover:bg-jet-750 text-xs font-medium text-slate-300 hover:text-white transition-colors"
-                              >
-                                <Eye className="w-3.5 h-3.5 text-cerulean-400" />
-                                <span>Details</span>
-                              </button>
+                              <div className="inline-flex items-center gap-1.5">
+                                {res.pdfUrl && (
+                                  <a
+                                    href={resolveFileUrl(res.pdfUrl)}
+                                    target="_blank"
+                                    rel="noreferrer"
+                                    onClick={(e) => e.stopPropagation()}
+                                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-cerulean-600/20 hover:bg-cerulean-600/30 text-cerulean-300 border border-cerulean-500/40 text-xs font-semibold transition-colors"
+                                    title="View Base Paper PDF"
+                                  >
+                                    <FileText className="w-3.5 h-3.5" />
+                                    <span>PDF</span>
+                                  </a>
+                                )}
+                                <button
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setSelectedPaper(res);
+                                  }}
+                                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-jet-800 hover:bg-jet-750 text-xs font-medium text-slate-300 hover:text-white transition-colors"
+                                >
+                                  <Eye className="w-3.5 h-3.5 text-cerulean-400" />
+                                  <span>Details</span>
+                                </button>
+                              </div>
                             </td>
                           </tr>
                         );
@@ -455,6 +471,27 @@ export const FindRelatedPapers = () => {
                   ))}
                 </div>
               </div>
+
+              {/* Base Paper PDF */}
+              {selectedPaper.pdfUrl && (
+                <div className="p-3.5 rounded-xl bg-jet-950 border border-jet-700/70 flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <FileText className="w-4 h-4 text-purple-400 shrink-0" />
+                    <span className="text-xs text-white font-medium truncate">
+                      {selectedPaper.pdfFileName || 'base_paper.pdf'}
+                    </span>
+                  </div>
+                  <a
+                    href={resolveFileUrl(selectedPaper.pdfUrl)}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-cerulean-600/20 hover:bg-cerulean-600/30 text-cerulean-300 border border-cerulean-500/40 text-xs font-semibold shrink-0"
+                  >
+                    <span>Open PDF</span>
+                    <ExternalLink className="w-3.5 h-3.5" />
+                  </a>
+                </div>
+              )}
 
               {/* Paper ID & Registration date */}
               <div className="pt-2 border-t border-jet-700/60 flex items-center justify-between text-xs text-slate-400">

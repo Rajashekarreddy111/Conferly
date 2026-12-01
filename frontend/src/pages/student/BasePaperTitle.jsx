@@ -12,11 +12,15 @@ import {
   Layers,
   GraduationCap,
   ArrowRight,
+  UploadCloud,
+  ExternalLink,
+  FileUp,
+  Loader2,
 } from 'lucide-react';
 import { DashboardLayout } from '../../components/layout/DashboardLayout';
 import { LoadingSpinner } from '../../components/common/LoadingSpinner';
-import { Badge } from '../../components/common/Badge';
 import { papersApi } from '../../api/papersApi';
+import { resolveFileUrl } from '../../api/apiClient';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
 import { formatDate } from '../../utils/dateUtils';
@@ -32,9 +36,12 @@ export const BasePaperTitle = () => {
 
   // Form State
   const [titleInput, setTitleInput] = useState('');
+  const [pdfFile, setPdfFile] = useState(null);
   const [isEditing, setIsEditing] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [copied, setCopied] = useState(false);
+
+  const studentDisplayName = user?.name || user?.studentName || user?.rollNumber || 'Student';
 
   const fetchPaper = async () => {
     setLoading(true);
@@ -48,6 +55,7 @@ export const BasePaperTitle = () => {
       } else {
         setTitleInput('');
       }
+      setPdfFile(null);
     } catch (err) {
       toast.error(err.message || 'Failed to load paper details');
     } finally {
@@ -58,6 +66,25 @@ export const BasePaperTitle = () => {
   useEffect(() => {
     fetchPaper();
   }, []);
+
+  const handleFileSelect = (e) => {
+    const selected = e.target.files?.[0];
+    if (!selected) return;
+
+    const isPdf = selected.name.toLowerCase().endsWith('.pdf') || selected.type === 'application/pdf';
+    if (!isPdf) {
+      setErrorMsg('Only PDF (.pdf) files are accepted for your Base Paper upload.');
+      return;
+    }
+
+    if (selected.size > 10 * 1024 * 1024) {
+      setErrorMsg('PDF file exceeds maximum allowed size of 10MB.');
+      return;
+    }
+
+    setErrorMsg('');
+    setPdfFile(selected);
+  };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -76,18 +103,52 @@ export const BasePaperTitle = () => {
       return;
     }
 
+    const hasExistingPdf = Boolean(paper?.pdfUrl);
+    if (!pdfFile && !hasExistingPdf) {
+      setErrorMsg('Uploading your Base Paper PDF document is mandatory.');
+      return;
+    }
+
     setSubmitting(true);
     setErrorMsg('');
 
     try {
-      const res = await papersApi.submitMyPaper(cleanTitle);
-      toast.success(res.message || 'Base paper title saved successfully!');
+      let pdfUrl = paper?.pdfUrl || '';
+      let pdfFileName = paper?.pdfFileName || '';
+      let pdfPublicId = paper?.pdfPublicId || '';
+      let pdfResourceType = null;
+
+      if (pdfFile) {
+        const uploadRes = await papersApi.uploadBasePaperPdf(pdfFile);
+        if (!uploadRes || !uploadRes.fileUrl) {
+          throw new Error('Failed to upload Base Paper PDF. Please try again.');
+        }
+        pdfUrl = uploadRes.fileUrl;
+        pdfFileName = uploadRes.fileName || pdfFile.name;
+        pdfPublicId = uploadRes.publicId || null;
+        pdfResourceType = uploadRes.resourceType || null;
+      }
+
+      const payload = {
+        title: cleanTitle,
+        pdfUrl,
+        pdfFileName,
+        pdfPublicId,
+        pdfResourceType,
+      };
+
+      const res = hasPaper
+        ? await papersApi.updateMyPaper(payload)
+        : await papersApi.submitMyPaper(payload);
+
+      toast.success(res.message || 'Base paper title and PDF saved successfully!');
       setHasPaper(true);
       setPaper(res.paper);
+      setPdfFile(null);
       setIsEditing(false);
       setErrorMsg('');
     } catch (err) {
-      const msg = err.message || 'Failed to save base paper title';
+      const msg = err.message || 'Failed to save base paper title & PDF';
       setErrorMsg(msg);
       toast.error(msg);
     } finally {
@@ -114,11 +175,11 @@ export const BasePaperTitle = () => {
                 <FileText className="w-5 h-5" />
               </span>
               <h1 className="text-2xl font-bold tracking-tight text-white font-display">
-                Base Paper Title
+                Base Paper Title & Document
               </h1>
             </div>
             <p className="mt-1 text-sm text-slate-400">
-              Register and manage your research base paper title for conference applications and mentor tracking.
+              Register and manage your research base paper title and mandatory PDF document for faculty review.
             </p>
           </div>
         </div>
@@ -134,7 +195,7 @@ export const BasePaperTitle = () => {
               <div className="p-4 rounded-xl bg-neonrose-950/40 border border-neonrose-500/30 text-neonrose-200 flex items-start gap-3 animate-fade-in shadow-lg">
                 <AlertCircle className="w-5 h-5 text-neonrose-400 shrink-0 mt-0.5" />
                 <div className="text-sm">
-                  <p className="font-semibold text-neonrose-300">Title Not Accepted</p>
+                  <p className="font-semibold text-neonrose-300">Submission Not Accepted</p>
                   <p className="mt-0.5 text-neonrose-200/90 leading-relaxed">{errorMsg}</p>
                 </div>
               </div>
@@ -143,7 +204,6 @@ export const BasePaperTitle = () => {
             {/* State A: Student has already registered a paper and is not editing */}
             {hasPaper && paper && !isEditing ? (
               <div className="bg-jet-900 border border-jet-700/60 rounded-2xl p-6 sm:p-8 shadow-card-dark relative overflow-hidden">
-                {/* Decorative background glow */}
                 <div className="absolute top-0 right-0 w-72 h-72 bg-cerulean-500/5 rounded-full blur-3xl pointer-events-none" />
 
                 <div className="flex flex-col md:flex-row md:items-start justify-between gap-6">
@@ -176,6 +236,39 @@ export const BasePaperTitle = () => {
                       </h2>
                     </div>
 
+                    {/* Base Paper PDF Preview / Link Box */}
+                    <div className="p-3.5 rounded-xl bg-jet-850 border border-jet-700/70 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                      <div className="flex items-center gap-3 min-w-0">
+                        <div className="p-2 rounded-lg bg-purple-950/60 text-purple-300 border border-purple-500/30 shrink-0">
+                          <FileText className="w-4 h-4" />
+                        </div>
+                        <div className="min-w-0">
+                          <span className="text-[11px] uppercase font-bold text-slate-400 block">
+                            Uploaded Base Paper PDF
+                          </span>
+                          <p className="text-xs sm:text-sm font-medium text-white truncate">
+                            {paper.pdfFileName || 'base_paper.pdf'}
+                          </p>
+                        </div>
+                      </div>
+
+                      {paper.pdfUrl ? (
+                        <a
+                          href={resolveFileUrl(paper.pdfUrl)}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-cerulean-600/20 hover:bg-cerulean-600/30 text-cerulean-300 border border-cerulean-500/40 text-xs font-semibold transition-all shrink-0"
+                        >
+                          <span>View PDF</span>
+                          <ExternalLink className="w-3.5 h-3.5" />
+                        </a>
+                      ) : (
+                        <span className="text-xs text-amber-400 font-medium">
+                          PDF not uploaded yet — click Edit to upload
+                        </span>
+                      )}
+                    </div>
+
                     {/* Metadata chips */}
                     <div className="pt-2 grid grid-cols-1 sm:grid-cols-3 gap-3">
                       <div className="p-3 rounded-xl bg-jet-850 border border-jet-700/50">
@@ -183,7 +276,7 @@ export const BasePaperTitle = () => {
                           <GraduationCap className="w-3.5 h-3.5 text-cerulean-400" /> Student
                         </span>
                         <p className="mt-1 text-sm font-semibold text-white truncate">
-                          {paper.studentName || user?.name}
+                          {paper.studentName || studentDisplayName}
                         </p>
                         <p className="text-xs text-slate-400 font-mono">
                           {paper.rollNumber || user?.rollNumber}
@@ -217,11 +310,16 @@ export const BasePaperTitle = () => {
                   {/* Actions */}
                   <div className="flex md:flex-col items-center gap-3 shrink-0">
                     <button
-                      onClick={() => setIsEditing(true)}
+                      onClick={() => {
+                        setTitleInput(paper.title || '');
+                        setPdfFile(null);
+                        setErrorMsg('');
+                        setIsEditing(true);
+                      }}
                       className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-xs sm:text-sm font-semibold text-white bg-jet-800 hover:bg-jet-750 border border-jet-600 transition-all shadow-sm"
                     >
                       <Edit3 className="w-4 h-4 text-cerulean-400" />
-                      <span>Edit Title</span>
+                      <span>Edit Title & PDF</span>
                     </button>
                   </div>
                 </div>
@@ -235,24 +333,26 @@ export const BasePaperTitle = () => {
                   <div className="flex items-center justify-between">
                     <h2 className="text-lg font-bold text-white flex items-center gap-2">
                       <Sparkles className="w-5 h-5 text-cerulean-400" />
-                      {isEditing ? 'Edit Your Base Paper Title' : 'Add Your Base Paper Title'}
+                      {isEditing ? 'Edit Base Paper Title & PDF' : 'Add Your Base Paper Title & PDF'}
                     </h2>
                     {isEditing && (
                       <button
+                        type="button"
+                        disabled={submitting}
                         onClick={() => {
                           setIsEditing(false);
                           setTitleInput(paper?.title || '');
+                          setPdfFile(null);
                           setErrorMsg('');
                         }}
-                        className="text-xs text-slate-400 hover:text-white flex items-center gap-1 transition-colors"
+                        className="text-xs text-slate-400 hover:text-white flex items-center gap-1 transition-colors disabled:opacity-50"
                       >
                         <X className="w-4 h-4" /> Cancel
                       </button>
                     )}
                   </div>
                   <p className="mt-1.5 text-xs sm:text-sm text-slate-400 leading-relaxed">
-                    Enter the exact title of your base research paper. All submissions are case-insensitively
-                    checked to prevent duplicate or overlapping papers across students.
+                    Enter your exact base research paper title and upload the base paper PDF document. Both fields are mandatory and visible to your Coordinator and Admin.
                   </p>
                 </div>
 
@@ -261,21 +361,19 @@ export const BasePaperTitle = () => {
                     <label className="block text-xs font-semibold text-slate-300 uppercase tracking-wider mb-2">
                       Base Paper Title <span className="text-neonrose-400">*</span>
                     </label>
-                    <div className="relative">
-                      <textarea
-                        rows={3}
-                        value={titleInput}
-                        onChange={(e) => {
-                          setTitleInput(e.target.value);
-                          if (errorMsg) setErrorMsg('');
-                        }}
-                        placeholder="e.g. Breast Cancer Detection Using Federated Learning in Healthcare Systems"
-                        className="w-full px-4 py-3 rounded-xl bg-jet-950 border border-jet-700 text-white placeholder-slate-500 text-sm focus:outline-none focus:border-cerulean-500 focus:ring-1 focus:ring-cerulean-500 transition-all resize-none"
-                        maxLength={400}
-                        required
-                        disabled={submitting}
-                      />
-                    </div>
+                    <textarea
+                      rows={3}
+                      value={titleInput}
+                      onChange={(e) => {
+                        setTitleInput(e.target.value);
+                        if (errorMsg) setErrorMsg('');
+                      }}
+                      placeholder="e.g. Breast Cancer Detection Using Federated Learning in Healthcare Systems"
+                      className="w-full px-4 py-3 rounded-xl bg-jet-950 border border-jet-700 text-white placeholder-slate-500 text-sm focus:outline-none focus:border-cerulean-500 focus:ring-1 focus:ring-cerulean-500 transition-all resize-none"
+                      maxLength={400}
+                      required
+                      disabled={submitting}
+                    />
                     <div className="flex items-center justify-between mt-2 text-xs text-slate-500">
                       <span>Inner and edge whitespaces are automatically normalized.</span>
                       <span className={titleInput.length > 380 ? 'text-amber-400' : ''}>
@@ -284,11 +382,70 @@ export const BasePaperTitle = () => {
                     </div>
                   </div>
 
+                  {/* Mandatory Base Paper PDF Upload */}
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-300 uppercase tracking-wider mb-2">
+                      Base Paper Document (PDF Only) <span className="text-neonrose-400">*</span>
+                    </label>
+
+                    {isEditing && paper?.pdfUrl && !pdfFile && (
+                      <div className="mb-3 p-3 rounded-xl bg-emerald-950/30 border border-emerald-500/30 flex items-center justify-between text-xs">
+                        <div className="flex items-center gap-2 text-emerald-200 truncate">
+                          <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                          <span className="truncate">
+                            Current PDF: <strong className="text-white">{paper.pdfFileName || 'base_paper.pdf'}</strong>
+                          </span>
+                        </div>
+                        <a
+                          href={resolveFileUrl(paper.pdfUrl)}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="text-cerulean-400 hover:text-cerulean-300 underline font-semibold shrink-0 ml-2 inline-flex items-center gap-1"
+                        >
+                          View <ExternalLink className="w-3 h-3" />
+                        </a>
+                      </div>
+                    )}
+
+                    <label className="flex flex-col items-center justify-center p-6 border-2 border-dashed border-jet-600 hover:border-cerulean-500 rounded-2xl bg-jet-950/60 cursor-pointer transition-all group">
+                      <UploadCloud className="w-8 h-8 text-cerulean-400 group-hover:text-cerulean-300 mb-2 transition-colors" />
+                      {pdfFile ? (
+                        <div className="text-center">
+                          <span className="text-xs sm:text-sm font-semibold text-emerald-300 flex items-center justify-center gap-1.5">
+                            <FileUp className="w-4 h-4" />
+                            {pdfFile.name}
+                          </span>
+                          <span className="text-[11px] text-slate-400 block mt-0.5">
+                            {(pdfFile.size / (1024 * 1024)).toFixed(2)} MB • Click to choose a different PDF
+                          </span>
+                        </div>
+                      ) : (
+                        <div className="text-center">
+                          <span className="text-xs sm:text-sm font-semibold text-white">
+                            {isEditing && paper?.pdfUrl
+                              ? 'Upload a new PDF to replace current paper (Optional)'
+                              : 'Click to select Base Paper PDF (Required)'}
+                          </span>
+                          <span className="text-[11px] text-slate-400 block mt-1">
+                            PDF (.pdf) format only • Max 10MB • Stored securely in Cloudinary
+                          </span>
+                        </div>
+                      )}
+                      <input
+                        type="file"
+                        accept=".pdf,application/pdf"
+                        onChange={handleFileSelect}
+                        disabled={submitting}
+                        className="hidden"
+                      />
+                    </label>
+                  </div>
+
                   {/* Student details confirmation */}
                   <div className="p-3.5 rounded-xl bg-jet-950/70 border border-jet-800 text-xs text-slate-400 flex flex-wrap items-center justify-between gap-3">
                     <div className="flex items-center gap-2">
                       <span className="text-slate-400">Submitting as:</span>
-                      <span className="font-semibold text-white">{user?.name}</span>
+                      <span className="font-semibold text-white">{studentDisplayName}</span>
                       <span className="font-mono text-cerulean-400">({user?.rollNumber})</span>
                     </div>
                     <div className="flex items-center gap-3">
@@ -304,27 +461,28 @@ export const BasePaperTitle = () => {
                         onClick={() => {
                           setIsEditing(false);
                           setTitleInput(paper?.title || '');
+                          setPdfFile(null);
                           setErrorMsg('');
                         }}
                         disabled={submitting}
-                        className="px-4 py-2.5 rounded-xl text-xs sm:text-sm font-semibold text-slate-300 hover:text-white bg-jet-800 hover:bg-jet-750 transition-colors"
+                        className="px-4 py-2.5 rounded-xl text-xs sm:text-sm font-semibold text-slate-300 hover:text-white bg-jet-800 hover:bg-jet-750 transition-colors disabled:opacity-50"
                       >
                         Cancel
                       </button>
                     )}
                     <button
                       type="submit"
-                      disabled={submitting || !titleInput.trim()}
+                      disabled={submitting || !titleInput.trim() || (!pdfFile && !paper?.pdfUrl)}
                       className="inline-flex items-center justify-center gap-2 px-6 py-2.5 rounded-xl text-xs sm:text-sm font-semibold text-white bg-cerulean-600 hover:bg-cerulean-500 disabled:opacity-50 disabled:cursor-not-allowed transition-all shadow-glow-cerulean"
                     >
                       {submitting ? (
                         <>
-                          <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
-                          <span>Validating & Saving...</span>
+                          <Loader2 className="w-4 h-4 animate-spin" />
+                          <span>Uploading PDF & Saving...</span>
                         </>
                       ) : (
                         <>
-                          <span>{isEditing ? 'Save Changes' : 'Add Base Paper Title'}</span>
+                          <span>{isEditing ? 'Save Changes' : 'Add Base Paper Title & PDF'}</span>
                           <ArrowRight className="w-4 h-4" />
                         </>
                       )}

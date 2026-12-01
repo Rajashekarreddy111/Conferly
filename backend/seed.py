@@ -25,7 +25,7 @@ async def seed_records(db):
         {
             "username": "medurimounika4",
             "email": "medurimounika4@gmail.com",
-            "name": "Mounika Meduri",
+            "name": "Sireesha Moturi",
             "role": "admin",
             "passwordHash": mounika_admin_hash,
             "status": "Active"

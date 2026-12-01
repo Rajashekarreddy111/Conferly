@@ -54,29 +54,65 @@ async def login(req: LoginRequest):
     if norm_role == "mentor":
         norm_role = "coordinator"
 
-    # Search user across collections: users, coordinators, students
+    # Role-strict lookup when role is selected; fallback search only when role is omitted
     user = None
-    query = {"$or": [{"email": clean_id}, {"rollNumber": clean_id}, {"username": clean_id}]}
-    
-    # Check users collection first
-    user = await db["users"].find_one(query)
-    
-    # If not found in users, check coordinators or students
-    if not user:
-        if norm_role in ["coordinator", "mentor"] or "@" in clean_id:
+    if norm_role == "admin":
+        user = await db["users"].find_one({
+            "role": "admin",
+            "$or": [{"email": clean_id}, {"username": clean_id}]
+        })
+        if not user:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="No email or username found in the Admin role."
+            )
+    elif norm_role == "coordinator":
+        user = await db["coordinators"].find_one({"email": clean_id})
+        if not user:
+            user = await db["users"].find_one({
+                "email": clean_id,
+                "role": {"$in": ["coordinator", "mentor"]}
+            })
+        if user:
+            user["role"] = "coordinator"
+        else:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="No email found in the Coordinator role."
+            )
+    elif norm_role == "student":
+        user = await db["students"].find_one({
+            "$or": [{"rollNumber": clean_id.upper()}, {"email": clean_id}]
+        })
+        if not user:
+            user = await db["users"].find_one({
+                "role": "student",
+                "$or": [{"rollNumber": clean_id.upper()}, {"email": clean_id}]
+            })
+        if user:
+            user["role"] = "student"
+        else:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="No email or roll number found in the Student role."
+            )
+    else:
+        # Backward-compatible lookup when role parameter is not specified
+        query = {"$or": [{"email": clean_id}, {"rollNumber": clean_id}, {"username": clean_id}]}
+        user = await db["users"].find_one(query)
+        if not user:
             user = await db["coordinators"].find_one({"email": clean_id})
             if user:
                 user["role"] = "coordinator"
-        if not user and (norm_role == "student" or not "@" in clean_id):
+        if not user:
             user = await db["students"].find_one({"$or": [{"rollNumber": clean_id.upper()}, {"email": clean_id}]})
             if user:
                 user["role"] = "student"
-
-    if not user:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid credentials. No user found matching the provided identifier."
-        )
+        if not user:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Invalid credentials. No user found matching the provided identifier."
+            )
 
     # Verify Password
     stored_hash = user.get("passwordHash") or user.get("password_hash") or user.get("hashedPassword") or user.get("password")
@@ -109,12 +145,13 @@ async def login(req: LoginRequest):
             )
 
     user_id = str(user.get("id") or user.get("_id"))
+    display_name = (user.get("name") or user.get("studentName") or "").strip() or user.get("rollNumber") or "User"
     token = create_access_token(
         subject=clean_id,
         role=role,
         user_id=user_id,
         extra_claims={
-            "name": user.get("name", "User"),
+            "name": display_name,
             "email": user.get("email", ""),
             "section": user.get("section"),
             "rollNumber": user.get("rollNumber")
@@ -123,7 +160,7 @@ async def login(req: LoginRequest):
 
     user_resp = UserResponse(
         id=user_id,
-        name=user.get("name", "User"),
+        name=display_name,
         email=user.get("email", ""),
         role=role,
         phoneNumber=user.get("phoneNumber"),
@@ -148,9 +185,10 @@ async def get_my_profile(current_user: dict = Depends(get_current_user)):
     role = (current_user.get("role") or "").lower()
     if role == "mentor":
         role = "coordinator"
+    display_name = (current_user.get("name") or current_user.get("studentName") or "").strip() or current_user.get("rollNumber") or "User"
     return UserResponse(
         id=user_id,
-        name=current_user.get("name", "User"),
+        name=display_name,
         email=current_user.get("email", ""),
         role=role,
         phoneNumber=current_user.get("phoneNumber"),
@@ -368,7 +406,7 @@ async def change_email_once(
             detail="Only administrators and faculty coordinators are permitted to change their email."
         )
 
-    if current_user.get("emailChangedOnce", False):
+    if role != "admin" and current_user.get("emailChangedOnce", False):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="You have already changed your email address once. Further modifications are prohibited."
@@ -399,33 +437,46 @@ async def change_email_once(
                 detail="Incorrect account password. Verification failed."
             )
 
-    # Check uniqueness across all collections (users, coordinators, students)
+    # Check uniqueness against existing accounts to preserve unique index integrity
     existing_user = await db["users"].find_one({"email": clean_new_email})
-    existing_coord = await db["coordinators"].find_one({"email": clean_new_email})
     existing_student = await db["students"].find_one({"email": clean_new_email})
-
-    if existing_user or existing_coord or existing_student:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail=f"The email address '{clean_new_email}' is already registered in the system."
-        )
+    if role == "admin":
+        if existing_user or existing_student:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f"The email address '{clean_new_email}' is already registered in the system."
+            )
+    else:
+        existing_coord = await db["coordinators"].find_one({"email": clean_new_email})
+        if existing_coord or existing_student or existing_user:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f"The email address '{clean_new_email}' is already registered in the system."
+            )
 
     now_str = datetime.now(timezone.utc).isoformat()
     user_id = str(current_user.get("id") or current_user.get("_id"))
 
-    # Update in users collection
-    await db["users"].update_many(
-        {"$or": [{"_id": current_user.get("_id")}, {"id": user_id}, {"email": current_email}]},
-        {"$set": {
-            "email": clean_new_email,
-            "emailChangedOnce": True,
-            "emailChangedAt": now_str,
-            "previousEmail": current_email
-        }}
-    )
-
-    # If coordinator, also update in coordinators collection & conferences creatorEmail
-    if role in ["coordinator", "mentor"]:
+    if role == "admin":
+        await db["users"].update_many(
+            {"role": "admin", "$or": [{"_id": current_user.get("_id")}, {"id": user_id}, {"email": current_email}]},
+            {"$set": {
+                "email": clean_new_email,
+                "emailChangedOnce": True,
+                "emailChangedAt": now_str,
+                "previousEmail": current_email
+            }}
+        )
+    else:
+        await db["users"].update_many(
+            {"role": {"$in": ["coordinator", "mentor"]}, "$or": [{"_id": current_user.get("_id")}, {"id": user_id}, {"email": current_email}]},
+            {"$set": {
+                "email": clean_new_email,
+                "emailChangedOnce": True,
+                "emailChangedAt": now_str,
+                "previousEmail": current_email
+            }}
+        )
         await db["coordinators"].update_many(
             {"$or": [{"_id": current_user.get("_id")}, {"id": user_id}, {"email": current_email}]},
             {"$set": {
@@ -467,9 +518,15 @@ async def change_email_once(
         emailChangedOnce=True
     )
 
+    msg = (
+        "Administrator email address successfully updated."
+        if role == "admin"
+        else "Email address successfully updated. This change is permanent and can only be performed once."
+    )
+
     return ChangeEmailOnceResponse(
         success=True,
-        message="Email address successfully updated. This change is permanent and can only be performed once.",
+        message=msg,
         user=user_resp,
         token=new_token
     )

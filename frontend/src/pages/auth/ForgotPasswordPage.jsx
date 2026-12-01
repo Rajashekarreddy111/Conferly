@@ -314,9 +314,10 @@ export const ForgotPasswordPage = () => {
                   type="button"
                   onClick={handleSendOtp}
                   disabled={loading}
-                  className="text-cerulean-400 hover:text-cerulean-300 font-semibold inline-flex items-center gap-1"
+                  className="text-cerulean-400 hover:text-cerulean-300 font-semibold inline-flex items-center gap-1 disabled:opacity-50"
                 >
-                  <RotateCw className="w-3.5 h-3.5" /> Resend OTP
+                  <RotateCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+                  {loading ? 'Sending...' : 'Resend OTP'}
                 </button>
               )}
             </div>

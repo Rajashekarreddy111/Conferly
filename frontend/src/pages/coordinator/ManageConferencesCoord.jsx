@@ -18,6 +18,7 @@ import {
   Calendar,
   Layers,
   AlertTriangle,
+  Loader2,
 } from 'lucide-react';
 import { DashboardLayout } from '../../components/layout/DashboardLayout';
 import { DataTable } from '../../components/common/DataTable';
@@ -48,6 +49,8 @@ export const ManageConferencesCoord = () => {
   // Batch Selection for Suggestions
   const [selectedSuggestions, setSelectedSuggestions] = useState([]);
   const [batchActionLoading, setBatchActionLoading] = useState(false);
+  const [suggestionActionId, setSuggestionActionId] = useState(null);
+  const [saving, setSaving] = useState(false);
 
   // Add / Edit Modal
   const [modalOpen, setModalOpen] = useState(false);
@@ -152,6 +155,7 @@ export const ManageConferencesCoord = () => {
       return;
     }
 
+    setSaving(true);
     try {
       if (editingConference) {
         await conferencesApi.updateConference(editingConference.id, formData);
@@ -168,6 +172,8 @@ export const ManageConferencesCoord = () => {
       loadData();
     } catch (err) {
       toast.error(err.message || 'Operation failed.');
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -187,6 +193,7 @@ export const ManageConferencesCoord = () => {
 
   // Suggestion Accept
   const handleAcceptSuggestion = async (confId, shortName) => {
+    setSuggestionActionId(`accept-${confId}`);
     try {
       const res = await conferencesApi.acceptSuggestion(confId);
       toast.success(res.message || `Conference "${shortName}" added to your student cohorts.`);
@@ -194,11 +201,14 @@ export const ManageConferencesCoord = () => {
       loadData();
     } catch (err) {
       toast.error(err.message || 'Failed to accept suggestion.');
+    } finally {
+      setSuggestionActionId(null);
     }
   };
 
   // Suggestion Decline
   const handleDeclineSuggestion = async (confId, shortName) => {
+    setSuggestionActionId(`decline-${confId}`);
     try {
       const res = await conferencesApi.declineSuggestion(confId);
       toast.info(`Conference "${shortName}" suggestion declined.`);
@@ -206,6 +216,8 @@ export const ManageConferencesCoord = () => {
       loadData();
     } catch (err) {
       toast.error(err.message || 'Failed to decline suggestion.');
+    } finally {
+      setSuggestionActionId(null);
     }
   };
 
@@ -502,18 +514,26 @@ export const ManageConferencesCoord = () => {
                     type="button"
                     disabled={batchActionLoading}
                     onClick={() => handleBatchAction('accept')}
-                    className="px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold flex items-center gap-1.5 transition-all shadow-glow-emerald/20"
+                    className="px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold flex items-center gap-1.5 transition-all shadow-glow-emerald/20 disabled:opacity-50"
                   >
-                    <CheckCircle2 className="w-3.5 h-3.5" />
+                    {batchActionLoading ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                    )}
                     Accept Selected ({selectedSuggestions.length})
                   </button>
                   <button
                     type="button"
                     disabled={batchActionLoading}
                     onClick={() => handleBatchAction('decline')}
-                    className="px-3.5 py-1.5 rounded-xl bg-jet-800 hover:bg-neonrose-950/60 text-neonrose-400 border border-jet-700 text-xs font-semibold flex items-center gap-1.5 transition-all"
+                    className="px-3.5 py-1.5 rounded-xl bg-jet-800 hover:bg-neonrose-950/60 text-neonrose-400 border border-jet-700 text-xs font-semibold flex items-center gap-1.5 transition-all disabled:opacity-50"
                   >
-                    <XCircle className="w-3.5 h-3.5" />
+                    {batchActionLoading ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <XCircle className="w-3.5 h-3.5" />
+                    )}
                     Decline Selected
                   </button>
                 </div>
@@ -616,17 +636,29 @@ export const ManageConferencesCoord = () => {
                         <div className="flex items-center gap-2">
                           <button
                             type="button"
+                            disabled={suggestionActionId === `accept-${sugg.id}` || suggestionActionId === `decline-${sugg.id}`}
                             onClick={() => handleDeclineSuggestion(sugg.id, sugg.shortName)}
-                            className="px-3 py-1.5 rounded-xl bg-jet-800 hover:bg-neonrose-950/60 text-slate-300 hover:text-neonrose-300 border border-jet-700 text-xs font-semibold flex items-center gap-1 transition-colors"
+                            className="px-3 py-1.5 rounded-xl bg-jet-800 hover:bg-neonrose-950/60 text-slate-300 hover:text-neonrose-300 border border-jet-700 text-xs font-semibold flex items-center gap-1 transition-colors disabled:opacity-50"
                           >
-                            <XCircle className="w-3.5 h-3.5" /> Decline
+                            {suggestionActionId === `decline-${sugg.id}` ? (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            ) : (
+                              <XCircle className="w-3.5 h-3.5" />
+                            )}
+                            Decline
                           </button>
                           <button
                             type="button"
+                            disabled={suggestionActionId === `accept-${sugg.id}` || suggestionActionId === `decline-${sugg.id}`}
                             onClick={() => handleAcceptSuggestion(sugg.id, sugg.shortName)}
-                            className="px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold flex items-center gap-1.5 transition-colors shadow-glow-emerald/20"
+                            className="px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold flex items-center gap-1.5 transition-colors shadow-glow-emerald/20 disabled:opacity-50"
                           >
-                            <CheckCircle2 className="w-3.5 h-3.5" /> Accept for My Cohort
+                            {suggestionActionId === `accept-${sugg.id}` ? (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            ) : (
+                              <CheckCircle2 className="w-3.5 h-3.5" />
+                            )}
+                            Accept for My Cohort
                           </button>
                         </div>
                       </div>
@@ -761,16 +793,27 @@ export const ManageConferencesCoord = () => {
             <div className="flex justify-end gap-2 pt-3">
               <button
                 type="button"
+                disabled={saving}
                 onClick={() => setModalOpen(false)}
-                className="px-4 py-2 rounded-xl bg-jet-800 hover:bg-jet-750 text-slate-300 text-xs sm:text-sm font-semibold"
+                className="px-4 py-2 rounded-xl bg-jet-800 hover:bg-jet-750 text-slate-300 text-xs sm:text-sm font-semibold disabled:opacity-50"
               >
                 Cancel
               </button>
               <button
                 type="submit"
-                className="px-4 py-2 rounded-xl bg-cerulean-600 hover:bg-cerulean-500 text-white text-xs sm:text-sm font-semibold shadow-glow-cerulean/30"
+                disabled={saving}
+                className="px-4 py-2 rounded-xl bg-cerulean-600 hover:bg-cerulean-500 text-white text-xs sm:text-sm font-semibold shadow-glow-cerulean/30 flex items-center gap-2 disabled:opacity-50"
               >
-                {editingConference ? 'Update Conference' : 'Publish Conference'}
+                {saving ? (
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    <span>Saving...</span>
+                  </>
+                ) : editingConference ? (
+                  'Update Conference'
+                ) : (
+                  'Publish Conference'
+                )}
               </button>
             </div>
           </form>
@@ -797,12 +840,19 @@ export const ManageConferencesCoord = () => {
         <ExcelUploadModal
           isOpen={excelModalOpen}
           onClose={() => setExcelModalOpen(false)}
-          onSuccess={() => {
-            setExcelModalOpen(false);
+          type="conferences"
+          title="Import Conference Listings (Excel / CSV)"
+          importServiceCall={(rows) =>
+            conferencesApi.importConferencesBulk(
+              rows,
+              user?.name || 'Faculty Coordinator',
+              user?.role || 'coordinator'
+            )
+          }
+          onImportSuccess={(count) => {
+            toast.success(`Successfully imported ${count} conferences!`);
             loadData();
           }}
-          type="conferences"
-          expectedColumns={['fullName', 'shortName', 'applicationLink', 'deadline']}
         />
       </div>
     </DashboardLayout>

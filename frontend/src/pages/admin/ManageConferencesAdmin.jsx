@@ -12,6 +12,7 @@ import {
   AlertTriangle,
   Clock,
   Sparkles,
+  Loader2,
 } from 'lucide-react';
 import { DashboardLayout } from '../../components/layout/DashboardLayout';
 import { DataTable } from '../../components/common/DataTable';
@@ -50,6 +51,8 @@ export const ManageConferencesAdmin = ({ isCoordinator = false }) => {
   });
 
   const [excelModalOpen, setExcelModalOpen] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [actionLoadingId, setActionLoadingId] = useState(null);
 
   const { user } = useAuth();
   const toast = useToast();
@@ -125,23 +128,24 @@ export const ManageConferencesAdmin = ({ isCoordinator = false }) => {
       return;
     }
 
-    // Check duplicate explicitly (Rule: both full name AND short name must match)
-    const dupCheck = await conferencesApi.checkDuplicate({
-      fullName: formData.fullName,
-      shortName: formData.shortName,
-      excludeId: editingConference?.id,
-    });
-
-    if (dupCheck.isDuplicate) {
-      setDuplicateWarning({
-        isOpen: true,
-        message: dupCheck.message,
-        existingConf: dupCheck.existingConference,
-      });
-      return;
-    }
-
+    setSaving(true);
     try {
+      // Check duplicate explicitly (Rule: both full name AND short name must match)
+      const dupCheck = await conferencesApi.checkDuplicate({
+        fullName: formData.fullName,
+        shortName: formData.shortName,
+        excludeId: editingConference?.id,
+      });
+
+      if (dupCheck.isDuplicate) {
+        setDuplicateWarning({
+          isOpen: true,
+          message: dupCheck.message,
+          existingConf: dupCheck.existingConference,
+        });
+        return;
+      }
+
       if (editingConference) {
         await conferencesApi.updateConference(editingConference.id, formData);
         toast.success(`Conference "${formData.shortName}" updated.`);
@@ -157,28 +161,36 @@ export const ManageConferencesAdmin = ({ isCoordinator = false }) => {
       loadData();
     } catch (err) {
       toast.error(err.message || 'Operation failed.');
+    } finally {
+      setSaving(false);
     }
   };
 
   const handleArchive = async (conf) => {
     if (!window.confirm(`Are you sure you want to archive "${conf.shortName}"?`)) return;
+    setActionLoadingId(`archive-${conf.id}`);
     try {
       await conferencesApi.archiveConference(conf.id);
       toast.success(`Conference "${conf.shortName}" archived.`);
       loadData();
     } catch (err) {
       toast.error(err.message || 'Failed to archive conference.');
+    } finally {
+      setActionLoadingId(null);
     }
   };
 
   const handleDelete = async (conf) => {
     if (!window.confirm(`Are you sure you want to remove "${conf.shortName}"?`)) return;
+    setActionLoadingId(`delete-${conf.id}`);
     try {
       const res = await conferencesApi.deleteConference(conf.id);
       toast.success(res.message || `Conference "${conf.shortName}" removed.`);
       loadData();
     } catch (err) {
       toast.error(err.message || 'Failed to remove conference.');
+    } finally {
+      setActionLoadingId(null);
     }
   };
 
@@ -277,19 +289,29 @@ export const ManageConferencesAdmin = ({ isCoordinator = false }) => {
           {row.status !== 'Archived' && (
             <button
               onClick={() => handleArchive(row)}
+              disabled={actionLoadingId === `archive-${row.id}`}
               title="Archive Conference"
-              className="p-1.5 rounded-lg text-slate-400 hover:text-white bg-jet-800 hover:bg-jet-750 border border-jet-600"
+              className="p-1.5 rounded-lg text-slate-400 hover:text-white bg-jet-800 hover:bg-jet-750 border border-jet-600 disabled:opacity-50"
             >
-              <Archive className="w-3.5 h-3.5" />
+              {actionLoadingId === `archive-${row.id}` ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <Archive className="w-3.5 h-3.5" />
+              )}
             </button>
           )}
 
           <button
             onClick={() => handleDelete(row)}
+            disabled={actionLoadingId === `delete-${row.id}`}
             title="Delete / Unlink Conference"
-            className="p-1.5 rounded-lg text-neonrose-400 hover:text-white bg-jet-800 hover:bg-neonrose-950/60 border border-jet-600"
+            className="p-1.5 rounded-lg text-neonrose-400 hover:text-white bg-jet-800 hover:bg-neonrose-950/60 border border-jet-600 disabled:opacity-50"
           >
-            <Trash2 className="w-3.5 h-3.5" />
+            {actionLoadingId === `delete-${row.id}` ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            ) : (
+              <Trash2 className="w-3.5 h-3.5" />
+            )}
           </button>
         </div>
       ),
@@ -478,16 +500,27 @@ export const ManageConferencesAdmin = ({ isCoordinator = false }) => {
           <div className="flex items-center justify-end gap-3 pt-3 border-t border-jet-750">
             <button
               type="button"
+              disabled={saving}
               onClick={() => setModalOpen(false)}
-              className="px-4 py-2 rounded-xl text-xs sm:text-sm text-slate-300 bg-jet-800 hover:bg-jet-750 border border-jet-600"
+              className="px-4 py-2 rounded-xl text-xs sm:text-sm text-slate-300 bg-jet-800 hover:bg-jet-750 border border-jet-600 disabled:opacity-50"
             >
               Cancel
             </button>
             <button
               type="submit"
-              className="px-5 py-2 rounded-xl bg-cerulean-600 hover:bg-cerulean-500 text-white text-xs sm:text-sm font-semibold shadow-glow-cerulean/30"
+              disabled={saving}
+              className="px-5 py-2 rounded-xl bg-cerulean-600 hover:bg-cerulean-500 text-white text-xs sm:text-sm font-semibold shadow-glow-cerulean/30 flex items-center gap-2 disabled:opacity-50"
             >
-              {editingConference ? 'Update Conference' : 'Publish Conference'}
+              {saving ? (
+                <>
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  <span>Saving...</span>
+                </>
+              ) : editingConference ? (
+                'Update Conference'
+              ) : (
+                'Publish Conference'
+              )}
             </button>
           </div>
         </form>

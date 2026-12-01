@@ -105,6 +105,25 @@ export const parseExcelFile = (file) => {
 };
 
 /**
+ * Case-insensitive & whitespace-tolerant Excel column lookup helper.
+ */
+const getCellValue = (row, aliases) => {
+  if (!row || typeof row !== 'object') return '';
+  // Build normalized key map once per row
+  const normRow = {};
+  Object.keys(row).forEach((k) => {
+    normRow[String(k).trim().toLowerCase().replace(/[\s_]+/g, '')] = row[k];
+  });
+  for (const alias of aliases) {
+    const key = alias.trim().toLowerCase().replace(/[\s_]+/g, '');
+    if (normRow[key] !== undefined && normRow[key] !== null && String(normRow[key]).trim() !== '') {
+      return String(normRow[key]).trim();
+    }
+  }
+  return '';
+};
+
+/**
  * Validates rows against requirements and produces row-level error reports.
  */
 export const validateImportRows = (rows, type) => {
@@ -116,10 +135,10 @@ export const validateImportRows = (rows, type) => {
     const rowErrors = [];
 
     if (type === 'coordinators') {
-      const name = String(row['Coordinator Name'] || '').trim();
-      const email = String(row['Email ID'] || '').trim();
-      const sections = String(row['Assigned Sections'] || '').trim();
-      const password = String(row['Initial Password'] || '').trim();
+      const name = getCellValue(row, ['Coordinator Name', 'Name', 'Full Name', 'Faculty Name']);
+      const email = getCellValue(row, ['Email ID', 'Email', 'Mail', 'Official Email']);
+      const sections = getCellValue(row, ['Assigned Sections', 'Sections', 'Section']);
+      const password = getCellValue(row, ['Initial Password', 'Password']);
 
       if (!name) rowErrors.push('Coordinator Name is required');
       if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) rowErrors.push('Valid Email ID is required');
@@ -137,13 +156,13 @@ export const validateImportRows = (rows, type) => {
         });
       }
     } else if (type === 'students') {
-      const rollNumber = String(row['Roll Number'] || '').trim();
-      const studentName = String(row['Student Name'] || '').trim();
-      const email = String(row['Email ID'] || '').trim();
-      const phone = String(row['Phone Number'] || '').trim();
-      const academicYear = String(row['Academic Year'] || '').trim();
-      const section = String(row['Section'] || '').trim();
-      const password = String(row['Initial Password'] || '').trim();
+      const rollNumber = getCellValue(row, ['Roll Number', 'Roll No', 'RollNo', 'Hall Ticket', 'ID']);
+      const studentName = getCellValue(row, ['Student Name', 'Name', 'Full Name', 'Student']);
+      const email = getCellValue(row, ['Email ID', 'Email', 'Mail', 'Student Email']);
+      const phone = getCellValue(row, ['Phone Number', 'Phone', 'Mobile', 'Mobile Number', 'Contact']);
+      const academicYear = getCellValue(row, ['Academic Year', 'Year', 'Batch']);
+      const section = getCellValue(row, ['Section', 'Class Section', 'Class']);
+      const password = getCellValue(row, ['Initial Password', 'Password']);
 
       if (!rollNumber) rowErrors.push('Roll Number is required');
       if (!studentName) rowErrors.push('Student Name is required');
@@ -158,6 +177,7 @@ export const validateImportRows = (rows, type) => {
       } else {
         validRows.push({
           rollNumber,
+          name: studentName,
           studentName,
           email,
           phoneNumber: phone,
@@ -167,10 +187,10 @@ export const validateImportRows = (rows, type) => {
         });
       }
     } else if (type === 'conferences') {
-      const fullName = String(row['Conference Full Name'] || '').trim();
-      const shortName = String(row['Conference Short Name'] || '').trim();
-      const applicationLink = String(row['Application Link'] || '').trim();
-      const deadline = String(row['Deadline'] || '').trim();
+      const fullName = getCellValue(row, ['Conference Full Name', 'Full Name', 'Title']);
+      const shortName = getCellValue(row, ['Conference Short Name', 'Short Name', 'Acronym']);
+      const applicationLink = getCellValue(row, ['Application Link', 'Link', 'URL', 'Portal Link']);
+      const deadline = getCellValue(row, ['Deadline', 'Last Date']);
 
       if (!fullName) rowErrors.push('Conference Full Name is required');
       if (!shortName) rowErrors.push('Conference Short Name is required');

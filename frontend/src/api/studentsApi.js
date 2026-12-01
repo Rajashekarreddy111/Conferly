@@ -74,9 +74,22 @@ export const studentsApi = {
     }
   },
 
-  resetStudentPassword: async (id) => {
+  bulkDeleteStudents: async (studentIds) => {
     try {
-      const response = await apiClient.post(`/students/${id}/reset-password`);
+      const response = await apiClient.post('/students/bulk-delete', { studentIds });
+      return response.data;
+    } catch (err) {
+      const msg = err.response?.data?.detail || err.message || 'Failed to delete selected students';
+      throw new Error(msg);
+    }
+  },
+
+  resetStudentPassword: async (id, { newPassword, confirmPassword }) => {
+    try {
+      const response = await apiClient.post(`/students/${id}/reset-password`, {
+        newPassword,
+        confirmPassword,
+      });
       return response.data;
     } catch (err) {
       const msg = err.response?.data?.detail || err.message || 'Failed to reset student password';
@@ -86,7 +99,11 @@ export const studentsApi = {
 
   importStudentsBulk: async (validRows) => {
     try {
-      const response = await apiClient.post('/students/import-bulk', { students: validRows });
+      const response = await apiClient.post(
+        '/students/import-bulk',
+        { students: validRows },
+        { timeout: 120000 }
+      );
       return response.data;
     } catch (err) {
       const msg = err.response?.data?.detail || err.message || 'Failed to bulk import students';

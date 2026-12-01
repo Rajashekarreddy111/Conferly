@@ -53,10 +53,11 @@ export const DataTable = ({
 
   // Paginated data
   const totalPages = Math.ceil(sortedData.length / pageSize) || 1;
+  const effectivePage = Math.min(currentPage, totalPages);
   const paginatedData = useMemo(() => {
-    const start = (currentPage - 1) * pageSize;
+    const start = (effectivePage - 1) * pageSize;
     return sortedData.slice(start, start + pageSize);
-  }, [sortedData, currentPage, pageSize]);
+  }, [sortedData, effectivePage, pageSize]);
 
   const handleSort = (key) => {
     setSortConfig((prev) => ({
@@ -196,20 +197,20 @@ export const DataTable = ({
       {!isLoading && sortedData.length > 0 && totalPages > 1 && (
         <div className="p-4 border-t border-jet-700/60 bg-jet-850/40 flex items-center justify-between gap-3 text-xs text-slate-400">
           <span>
-            Page <span className="text-white font-medium">{currentPage}</span> of{' '}
+            Page <span className="text-white font-medium">{effectivePage}</span> of{' '}
             <span className="text-white font-medium">{totalPages}</span>
           </span>
           <div className="flex items-center gap-1.5">
             <button
-              onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
-              disabled={currentPage === 1}
+              onClick={() => setCurrentPage((p) => Math.max(1, Math.min(p, totalPages) - 1))}
+              disabled={effectivePage === 1}
               className="p-1.5 rounded-lg border border-jet-600 bg-jet-800 text-slate-300 hover:text-white hover:bg-jet-750 disabled:opacity-40 disabled:pointer-events-none transition-colors"
             >
               <ChevronLeft className="w-4 h-4" />
             </button>
             <button
-              onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
-              disabled={currentPage === totalPages}
+              onClick={() => setCurrentPage((p) => Math.min(totalPages, Math.min(p, totalPages) + 1))}
+              disabled={effectivePage === totalPages}
               className="p-1.5 rounded-lg border border-jet-600 bg-jet-800 text-slate-300 hover:text-white hover:bg-jet-750 disabled:opacity-40 disabled:pointer-events-none transition-colors"
             >
               <ChevronRight className="w-4 h-4" />

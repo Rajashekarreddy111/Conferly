@@ -114,15 +114,25 @@ async def test_feature_1_student_base_paper_submission_and_duplicate_check():
         assert my_paper.status_code == 200
         assert my_paper.json()["hasPaper"] is False
 
-        # Add title with multiple inner & edge spaces: "  Breast Cancer   Detection Using   Federated Learning  "
-        submit_res = await client.post("/api/papers/my-paper", json={
+        # Submitting without PDF must be rejected (mandatory PDF)
+        no_pdf_res = await client.post("/api/papers/my-paper", json={
             "title": "  Breast Cancer   Detection Using   Federated Learning  "
+        }, headers=headers1)
+        assert no_pdf_res.status_code == 400
+        assert "mandatory" in no_pdf_res.json()["detail"].lower()
+
+        # Add title with multiple inner & edge spaces + PDF
+        submit_res = await client.post("/api/papers/my-paper", json={
+            "title": "  Breast Cancer   Detection Using   Federated Learning  ",
+            "pdfUrl": "https://res.cloudinary.com/demo/image/upload/v1/paper1.pdf",
+            "pdfFileName": "paper1.pdf"
         }, headers=headers1)
         assert submit_res.status_code == 201
         p_data = submit_res.json()["paper"]
         assert p_data["title"] == "Breast Cancer Detection Using Federated Learning"
         assert p_data["paperId"].startswith("PID-")
         assert p_data["rollNumber"] == "23C501"
+        assert p_data["pdfUrl"] == "https://res.cloudinary.com/demo/image/upload/v1/paper1.pdf"
 
         # Verify get my-paper now has paper
         my_paper_after = await client.get("/api/papers/my-paper", headers=headers1)
@@ -140,9 +150,11 @@ async def test_feature_1_student_base_paper_submission_and_duplicate_check():
         token2 = login2.json()["token"]
         headers2 = {"Authorization": f"Bearer {token2}"}
 
-        # Student 2 tries same title with different casing & spacing: "breast   cancer detection using federated   learning"
+        # Student 2 tries same title with different casing & spacing
         dup_res = await client.post("/api/papers/my-paper", json={
-            "title": "breast   cancer detection using federated   learning"
+            "title": "breast   cancer detection using federated   learning",
+            "pdfUrl": "https://res.cloudinary.com/demo/image/upload/v1/paper2.pdf",
+            "pdfFileName": "paper2.pdf"
         }, headers=headers2)
         assert dup_res.status_code == 409
         err_detail = dup_res.json()["detail"]
@@ -150,23 +162,32 @@ async def test_feature_1_student_base_paper_submission_and_duplicate_check():
 
         # Student 2 submits a unique title: "Quantum Computing for Optimization"
         sub2_res = await client.post("/api/papers/my-paper", json={
-            "title": "Quantum Computing for Optimization"
+            "title": "Quantum Computing for Optimization",
+            "pdfUrl": "https://res.cloudinary.com/demo/image/upload/v1/quantum.pdf",
+            "pdfFileName": "quantum.pdf"
         }, headers=headers2)
         assert sub2_res.status_code == 201
 
-        # Student 1 edits their own title to slightly modified version
+        # Student 1 edits their own title & PDF
         edit_res = await client.post("/api/papers/my-paper", json={
-            "title": "Breast Cancer Detection in Healthcare Using Federated Learning"
+            "title": "Breast Cancer Detection in Healthcare Using Federated Learning",
+            "pdfUrl": "https://res.cloudinary.com/demo/image/upload/v1/paper1_v2.pdf",
+            "pdfFileName": "paper1_v2.pdf"
         }, headers=headers1)
         assert edit_res.status_code in (200, 201)
         assert edit_res.json()["paper"]["title"] == "Breast Cancer Detection in Healthcare Using Federated Learning"
+        assert edit_res.json()["paper"]["pdfUrl"] == "https://res.cloudinary.com/demo/image/upload/v1/paper1_v2.pdf"
 
 @pytest.mark.anyio
 async def test_feature_2_paper_title_tracking_scope_and_filters():
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         # Alice (23C501, CSE-A) has paper, Bob (23C502, CSE-A) has paper, Charlie (23C503, CSE-B) has NO paper
         login1 = await client.post("/api/auth/login", json={"identifier": "23C501", "password": "StudentPass1", "role": "student"})
-        await client.post("/api/papers/my-paper", json={"title": "Autonomous Drone Navigation"}, headers={"Authorization": f"Bearer {login1.json()['token']}"})
+        await client.post("/api/papers/my-paper", json={
+            "title": "Autonomous Drone Navigation",
+            "pdfUrl": "https://res.cloudinary.com/demo/image/upload/v1/drone.pdf",
+            "pdfFileName": "drone.pdf"
+        }, headers={"Authorization": f"Bearer {login1.json()['token']}"})
 
         # Coordinator (assigned only to CSE-A) logs in
         coord_login = await client.post("/api/auth/login", json={"identifier": "coord.csea@college.edu", "password": "CoordPass123", "role": "coordinator"})
@@ -217,13 +238,17 @@ async def test_feature_3_find_related_papers_scoring_and_ranking():
         # Paper 1: "Breast Cancer Detection Using Federated Learning" (Alice, 23C501)
         login1 = await client.post("/api/auth/login", json={"identifier": "23C501", "password": "StudentPass1", "role": "student"})
         await client.post("/api/papers/my-paper", json={
-            "title": "Breast Cancer Detection Using Federated Learning"
+            "title": "Breast Cancer Detection Using Federated Learning",
+            "pdfUrl": "https://res.cloudinary.com/demo/image/upload/v1/bc.pdf",
+            "pdfFileName": "bc.pdf"
         }, headers={"Authorization": f"Bearer {login1.json()['token']}"})
 
         # Paper 2: "Deep Learning For Lung Cancer Detection" (Bob, 23C502)
         login2 = await client.post("/api/auth/login", json={"identifier": "23C502", "password": "StudentPass2", "role": "student"})
         await client.post("/api/papers/my-paper", json={
-            "title": "Deep Learning For Lung Cancer Detection"
+            "title": "Deep Learning For Lung Cancer Detection",
+            "pdfUrl": "https://res.cloudinary.com/demo/image/upload/v1/lung.pdf",
+            "pdfFileName": "lung.pdf"
         }, headers={"Authorization": f"Bearer {login2.json()['token']}"})
 
         # Admin searches with: "breast cancer detection using federated learning"

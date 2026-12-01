@@ -89,9 +89,9 @@ export const AdminDashboard = () => {
                   <Mail className="w-5 h-5" />
                 </div>
                 <div>
-                  <h4 className="text-sm font-bold text-white">One-Time Email Update Available</h4>
+                  <h4 className="text-sm font-bold text-white">Administrator Email Settings</h4>
                   <p className="text-xs text-slate-300 mt-0.5">
-                    You have an option to update your administrator email address once after login. Current: <span className="text-purple-300 font-mono font-semibold">{user?.email}</span>
+                    Manage or update your administrator login email anytime. Current: <span className="text-purple-300 font-mono font-semibold">{user?.email}</span>
                   </p>
                 </div>
               </div>

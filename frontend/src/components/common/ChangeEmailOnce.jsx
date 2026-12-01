@@ -27,7 +27,8 @@ export const ChangeEmailOnce = () => {
   const [error, setError] = useState('');
   const [confirmModalOpen, setConfirmModalOpen] = useState(false);
 
-  const isAlreadyChanged = Boolean(user?.emailChangedOnce);
+  const isAdmin = user?.role === 'admin';
+  const isAlreadyChanged = !isAdmin && Boolean(user?.emailChangedOnce);
 
   const handlePreSubmit = (e) => {
     e.preventDefault();
@@ -117,6 +118,10 @@ export const ChangeEmailOnce = () => {
           <span className="px-2.5 py-1 rounded-full bg-emerald-950/60 text-emerald-400 border border-emerald-500/40 text-[11px] font-semibold flex items-center gap-1.5">
             <Lock className="w-3 h-3" /> Locked (Updated Once)
           </span>
+        ) : isAdmin ? (
+          <span className="px-2.5 py-1 rounded-full bg-cerulean-950/60 text-cerulean-300 border border-cerulean-500/40 text-[11px] font-semibold flex items-center gap-1.5">
+            <ShieldCheck className="w-3 h-3" /> Unlimited Updates (Admin)
+          </span>
         ) : (
           <span className="px-2.5 py-1 rounded-full bg-amber-950/60 text-amber-300 border border-amber-500/40 text-[11px] font-semibold flex items-center gap-1.5">
             <ShieldAlert className="w-3 h-3" /> 1-Time Change Available
@@ -149,16 +154,28 @@ export const ChangeEmailOnce = () => {
       ) : (
         /* State B: Can Change Email Once */
         <div className="space-y-4 pt-1">
-          {/* Warning Banner */}
-          <div className="p-3.5 rounded-xl bg-amber-950/40 border border-amber-500/40 flex items-start gap-3 text-amber-200 text-xs">
-            <ShieldAlert className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
-            <div className="space-y-1">
-              <span className="font-semibold block">One-Time Email Modification Policy:</span>
-              <p className="text-amber-200/90 leading-relaxed text-[11px]">
-                You have the option to change your registered email address <strong>once</strong>. After saving, this email will be permanently bound to your account and cannot be modified again.
-              </p>
+          {/* Policy Banner */}
+          {isAdmin ? (
+            <div className="p-3.5 rounded-xl bg-cerulean-950/40 border border-cerulean-500/40 flex items-start gap-3 text-cerulean-200 text-xs">
+              <ShieldCheck className="w-4 h-4 text-cerulean-400 shrink-0 mt-0.5" />
+              <div className="space-y-1">
+                <span className="font-semibold block">Administrator Email Management:</span>
+                <p className="text-cerulean-200/90 leading-relaxed text-[11px]">
+                  As an administrator, you can update your registered login email address any number of times as required.
+                </p>
+              </div>
             </div>
-          </div>
+          ) : (
+            <div className="p-3.5 rounded-xl bg-amber-950/40 border border-amber-500/40 flex items-start gap-3 text-amber-200 text-xs">
+              <ShieldAlert className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+              <div className="space-y-1">
+                <span className="font-semibold block">One-Time Email Modification Policy:</span>
+                <p className="text-amber-200/90 leading-relaxed text-[11px]">
+                  You have the option to change your registered email address <strong>once</strong>. After saving, this email will be permanently bound to your account and cannot be modified again.
+                </p>
+              </div>
+            </div>
+          )}
 
           {error && (
             <div className="p-3 rounded-xl bg-neonrose-950/60 border border-neonrose-500/50 flex items-start gap-2 text-neonrose-200 text-xs">
@@ -252,8 +269,17 @@ export const ChangeEmailOnce = () => {
                 disabled={loading}
                 className="px-4 py-2 rounded-xl bg-purple-600 hover:bg-purple-500 text-white font-semibold text-xs sm:text-sm shadow-glow-purple/20 transition-all flex items-center gap-2 disabled:opacity-50"
               >
-                <span>Update Email Address</span>
-                <ArrowRight className="w-3.5 h-3.5" />
+                {loading ? (
+                  <>
+                    <span className="w-3.5 h-3.5 border-2 border-white/30 border-t-white rounded-full animate-spin" />
+                    <span>Updating...</span>
+                  </>
+                ) : (
+                  <>
+                    <span>Update Email Address</span>
+                    <ArrowRight className="w-3.5 h-3.5" />
+                  </>
+                )}
               </button>
             </div>
           </form>
@@ -263,22 +289,31 @@ export const ChangeEmailOnce = () => {
       {/* Confirmation Modal */}
       <Modal
         isOpen={confirmModalOpen}
-        onClose={() => setConfirmModalOpen(false)}
-        title="Confirm Permanent Email Change"
-        subtitle="This action is final and can only be performed once"
+        onClose={() => !loading && setConfirmModalOpen(false)}
+        title={isAdmin ? 'Confirm Administrator Email Update' : 'Confirm Permanent Email Change'}
+        subtitle={isAdmin ? 'Verify your new login email address' : 'This action is final and can only be performed once'}
         maxWidth="max-w-md"
       >
         <div className="space-y-4">
-          <div className="p-4 rounded-xl bg-amber-950/50 border border-amber-500/50 text-amber-200 text-xs space-y-2">
-            <div className="flex items-center gap-2 font-bold text-amber-300">
-              <ShieldAlert className="w-4 h-4" /> Permanent Lock Warning
+          <div
+            className={`p-4 rounded-xl border text-xs space-y-2 ${
+              isAdmin
+                ? 'bg-cerulean-950/50 border-cerulean-500/50 text-cerulean-200'
+                : 'bg-amber-950/50 border-amber-500/50 text-amber-200'
+            }`}
+          >
+            <div className={`flex items-center gap-2 font-bold ${isAdmin ? 'text-cerulean-300' : 'text-amber-300'}`}>
+              {isAdmin ? <ShieldCheck className="w-4 h-4" /> : <ShieldAlert className="w-4 h-4" />}
+              {isAdmin ? 'Confirm Email Change' : 'Permanent Lock Warning'}
             </div>
             <p>
               Are you sure you want to change your account email to{' '}
               <strong className="text-white font-mono">{newEmail.trim().toLowerCase()}</strong>?
             </p>
-            <p className="text-[11px] text-amber-200/80">
-              You will <strong>NOT</strong> be able to change this email again. All future sign-ins and security communications will strictly use this new email.
+            <p className={`text-[11px] ${isAdmin ? 'text-cerulean-200/80' : 'text-amber-200/80'}`}>
+              {isAdmin
+                ? 'All future sign-ins and security communications will use this updated email address.'
+                : 'You will NOT be able to change this email again. All future sign-ins and security communications will strictly use this new email.'}
             </p>
           </div>
 
@@ -298,7 +333,7 @@ export const ChangeEmailOnce = () => {
               type="button"
               disabled={loading}
               onClick={() => setConfirmModalOpen(false)}
-              className="px-4 py-2 rounded-xl bg-jet-800 hover:bg-jet-750 text-slate-300 text-xs font-semibold"
+              className="px-4 py-2 rounded-xl bg-jet-800 hover:bg-jet-750 text-slate-300 text-xs font-semibold disabled:opacity-50"
             >
               Cancel
             </button>
@@ -313,6 +348,8 @@ export const ChangeEmailOnce = () => {
                   <span className="w-3.5 h-3.5 border-2 border-white/30 border-t-white rounded-full animate-spin" />
                   Updating...
                 </>
+              ) : isAdmin ? (
+                'Yes, Update Email'
               ) : (
                 'Yes, Permanently Change Email'
               )}

@@ -26,3 +26,7 @@ class CoordinatorResponse(BaseModel):
 
 class CoordinatorStatusUpdate(BaseModel):
     status: str
+
+class CoordinatorPasswordReset(BaseModel):
+    newPassword: str
+    confirmPassword: str

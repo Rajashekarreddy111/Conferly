@@ -4,6 +4,7 @@ import { Menu, Bell, User, LogOut, ChevronDown, Clock, ShieldCheck, Sparkles } f
 import { useAuth } from '../../context/AuthContext';
 import { notificationsApi } from '../../api/notificationsApi';
 import { Badge } from './Badge';
+import { LogoutConfirmModal } from './LogoutConfirmModal';
 
 export const Navbar = ({ onToggleSidebar }) => {
   const { user, logout } = useAuth();
@@ -11,8 +12,12 @@ export const Navbar = ({ onToggleSidebar }) => {
   const [alerts, setAlerts] = useState([]);
   const [showNotifications, setShowNotifications] = useState(false);
   const [showProfileMenu, setShowProfileMenu] = useState(false);
+  const [logoutConfirmOpen, setLogoutConfirmOpen] = useState(false);
+  const [loggingOut, setLoggingOut] = useState(false);
   const notifRef = useRef(null);
   const profileRef = useRef(null);
+
+  const displayName = user?.name || user?.studentName || user?.rollNumber || user?.email || 'Account';
 
   useEffect(() => {
     let isMounted = true;
@@ -48,7 +53,13 @@ export const Navbar = ({ onToggleSidebar }) => {
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
 
-  const handleLogout = () => {
+  const handleLogoutClick = () => {
+    setShowProfileMenu(false);
+    setLogoutConfirmOpen(true);
+  };
+
+  const handleConfirmLogout = () => {
+    setLoggingOut(true);
     logout();
     navigate('/login');
   };
@@ -173,13 +184,13 @@ export const Navbar = ({ onToggleSidebar }) => {
               className="flex items-center gap-2 p-1.5 sm:px-3 sm:py-1.5 rounded-xl bg-jet-850 hover:bg-jet-800 border border-jet-700/60 transition-all text-left"
             >
               <div className="w-7 h-7 rounded-lg bg-cerulean-950/80 border border-cerulean-500/40 flex items-center justify-center text-cerulean-300 text-xs font-bold">
-                {user?.name ? user.name.charAt(0).toUpperCase() : 'U'}
+                {displayName.charAt(0).toUpperCase()}
               </div>
               <div className="hidden md:block leading-none">
-                <p className="text-xs font-bold text-white truncate max-w-[120px]">
-                  {user?.name || 'User'}
+                <p className="text-xs font-bold text-white truncate max-w-[140px]">
+                  {displayName}
                 </p>
-                <p className="text-[10px] text-slate-400 truncate max-w-[120px] mt-0.5">
+                <p className="text-[10px] text-slate-400 truncate max-w-[140px] mt-0.5">
                   {user?.email || user?.rollNumber}
                 </p>
               </div>
@@ -190,7 +201,7 @@ export const Navbar = ({ onToggleSidebar }) => {
             {showProfileMenu && (
               <div className="absolute right-0 mt-2 w-56 rounded-2xl bg-jet-900 border border-jet-600 shadow-card-dark p-2 z-50 animate-scale-up">
                 <div className="px-3 py-2 border-b border-jet-800">
-                  <p className="text-xs font-bold text-white">{user?.name}</p>
+                  <p className="text-xs font-bold text-white truncate">{displayName}</p>
                   <p className="text-[11px] text-slate-400 truncate">{user?.email}</p>
                   <span className="inline-block mt-1 text-[10px] uppercase font-semibold text-cerulean-400 bg-cerulean-950/60 px-2 py-0.5 rounded border border-cerulean-500/30">
                     {user?.role}
@@ -210,7 +221,7 @@ export const Navbar = ({ onToggleSidebar }) => {
                     Profile & Settings
                   </button>
                   <button
-                    onClick={handleLogout}
+                    onClick={handleLogoutClick}
                     className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs text-neonrose-400 hover:text-neonrose-300 hover:bg-neonrose-950/30 transition-colors text-left font-medium"
                   >
                     <LogOut className="w-4 h-4" />
@@ -222,6 +233,13 @@ export const Navbar = ({ onToggleSidebar }) => {
           </div>
         </div>
       </div>
+
+      <LogoutConfirmModal
+        isOpen={logoutConfirmOpen}
+        onClose={() => setLogoutConfirmOpen(false)}
+        onConfirm={handleConfirmLogout}
+        isLoading={loggingOut}
+      />
     </header>
   );
 };

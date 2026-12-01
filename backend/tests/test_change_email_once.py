@@ -105,14 +105,16 @@ async def test_admin_and_coordinator_change_email_once():
         assert admin_in_db["email"] == new_admin_email
         assert admin_in_db["emailChangedOnce"] is True
 
-        # Attempt 4: Admin tries to change a 2nd time -> MUST BE REJECTED
+        # Attempt 4: Admin can change email any number of times -> MUST SUCCEED
+        third_admin_email = f"third_admin_{uuid.uuid4().hex[:4]}@college.edu"
         res_second = await client.post(
             "/api/auth/change-email-once",
-            json={"newEmail": f"third_admin_{uuid.uuid4().hex[:4]}@college.edu", "currentPassword": admin_pwd},
+            json={"newEmail": third_admin_email, "currentPassword": admin_pwd},
             headers=new_admin_headers,
         )
-        assert res_second.status_code == 400
-        assert "already changed your email" in res_second.json()["detail"]
+        assert res_second.status_code == 200
+        assert res_second.json()["user"]["email"] == third_admin_email
+        new_admin_email = third_admin_email
 
         # 2. Coordinator Test
         coord_id = str(uuid.uuid4().hex)

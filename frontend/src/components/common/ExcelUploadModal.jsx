@@ -120,7 +120,8 @@ export const ExcelUploadModal = ({
             </div>
             <button
               onClick={resetState}
-              className="p-1 rounded-lg text-slate-400 hover:text-white hover:bg-jet-700"
+              disabled={submitting}
+              className="p-1 rounded-lg text-slate-400 hover:text-white hover:bg-jet-700 disabled:opacity-50"
             >
               <X className="w-5 h-5" />
             </button>
@@ -190,7 +191,8 @@ export const ExcelUploadModal = ({
           <button
             type="button"
             onClick={handleClose}
-            className="px-4 py-2 rounded-xl text-sm font-medium text-slate-300 hover:text-white bg-jet-800 hover:bg-jet-750 border border-jet-600 transition-colors"
+            disabled={submitting}
+            className="px-4 py-2 rounded-xl text-sm font-medium text-slate-300 hover:text-white bg-jet-800 hover:bg-jet-750 border border-jet-600 transition-colors disabled:opacity-50"
           >
             Cancel
           </button>
@@ -205,7 +207,12 @@ export const ExcelUploadModal = ({
             }
             className="px-5 py-2 rounded-xl text-sm font-semibold text-white bg-cerulean-600 hover:bg-cerulean-500 shadow-glow-cerulean/30 disabled:opacity-50 disabled:pointer-events-none transition-all flex items-center gap-2"
           >
-            {submitting ? (
+            {parsing ? (
+              <>
+                <span className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
+                Parsing File...
+              </>
+            ) : submitting ? (
               <>
                 <span className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
                 Importing...

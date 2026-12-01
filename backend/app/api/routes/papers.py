@@ -1,5 +1,6 @@
 import re
 import uuid
+import logging
 from typing import Optional, List, Dict
 from datetime import datetime, timezone
 from bson import ObjectId
@@ -8,6 +9,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 
 from app.database.connection import get_database
 from app.core.dependencies import get_current_user, require_coordinator_or_admin
+from app.services.cloudinary_service import delete_image_from_cloudinary
 from app.schemas.papers import (
     BasePaperSubmit,
     BasePaperResponse,
@@ -19,9 +21,9 @@ from app.schemas.papers import (
     RelatedPaperResult,
     FindRelatedPapersResponse,
 )
-from app.schemas.common import MessageResponse
 
 router = APIRouter(prefix="/papers", tags=["Base Papers"])
+logger = logging.getLogger("conferly.papers")
 
 STOP_WORDS = {
     "using", "for", "of", "the", "a", "an", "in", "on", "and", "with", "based",
@@ -34,13 +36,16 @@ STOP_WORDS = {
     "may", "might", "must"
 }
 
+
 def normalize_title(title: str) -> str:
     """Collapses multiple spaces into a single space and converts to lowercase."""
     return " ".join(title.strip().split()).lower()
 
+
 def format_title_display(title: str) -> str:
     """Collapses multiple spaces into a single space, preserving casing."""
     return " ".join(title.strip().split())
+
 
 async def get_student_record(user: dict, db) -> dict:
     """Fetches the complete student document associated with the logged-in user."""
@@ -59,29 +64,29 @@ async def get_student_record(user: dict, db) -> dict:
 
     student = await db["students"].find_one({"$or": query})
     if not student:
-        # Fallback to current_user fields
         return {
             "id": student_id,
             "rollNumber": roll or "",
-            "name": user.get("name", ""),
+            "name": (user.get("name") or user.get("studentName") or "").strip(),
             "section": user.get("section", ""),
             "academicYear": user.get("academicYear", ""),
         }
     return {
         "id": str(student.get("_id") or student.get("id")),
         "rollNumber": student.get("rollNumber", ""),
-        "name": student.get("name", ""),
+        "name": (student.get("name") or student.get("studentName") or "").strip(),
         "section": student.get("section", ""),
         "academicYear": student.get("academicYear", ""),
     }
 
+
 # =========================================================================
-# FEATURE 1: Student Endpoints - Base Paper Title
+# FEATURE 1: Student Endpoints - Base Paper Title & Mandatory PDF
 # =========================================================================
 
 @router.get("/my-paper", response_model=MyPaperResponse)
 async def get_my_paper(current_user: dict = Depends(get_current_user)):
-    """Retrieves the base paper title for the currently authenticated student."""
+    """Retrieves the base paper title and PDF for the currently authenticated student."""
     role = (current_user.get("role") or "").lower()
     if role != "student":
         raise HTTPException(
@@ -104,18 +109,22 @@ async def get_my_paper(current_user: dict = Depends(get_current_user)):
             paperId=paper.get("paperId", ""),
             title=paper.get("title", ""),
             rollNumber=paper.get("rollNumber", ""),
-            studentName=paper.get("studentName", ""),
+            studentName=paper.get("studentName") or student["name"],
             section=paper.get("section", ""),
             academicYear=paper.get("academicYear", ""),
+            pdfUrl=paper.get("pdfUrl"),
+            pdfFileName=paper.get("pdfFileName"),
+            pdfPublicId=paper.get("pdfPublicId"),
             createdAt=paper.get("createdAt"),
             updatedAt=paper.get("updatedAt")
         )
     )
 
+
 @router.post("/my-paper", status_code=status.HTTP_201_CREATED)
 async def submit_my_paper(req: BasePaperSubmit, current_user: dict = Depends(get_current_user)):
     """
-    Submits or updates a student's base paper title.
+    Submits or updates a student's base paper title and mandatory PDF document.
     Enforces normalized case-insensitive duplicate check across all other students.
     """
     role = (current_user.get("role") or "").lower()
@@ -164,9 +173,40 @@ async def submit_my_paper(req: BasePaperSubmit, current_user: dict = Depends(get
     now = datetime.now(timezone.utc)
     existing_my_paper = await db["base_papers"].find_one({"rollNumber": roll})
 
+    # Determine PDF fields; PDF is mandatory
+    new_pdf_url = (req.pdfUrl or "").strip() if req.pdfUrl else None
+    new_pdf_name = req.pdfFileName
+    new_pdf_public_id = req.pdfPublicId
+    new_pdf_res_type = req.pdfResourceType
+
+    if existing_my_paper:
+        final_pdf_url = new_pdf_url or existing_my_paper.get("pdfUrl")
+        final_pdf_name = new_pdf_name or existing_my_paper.get("pdfFileName")
+        final_pdf_public_id = new_pdf_public_id or existing_my_paper.get("pdfPublicId")
+        final_pdf_res_type = new_pdf_res_type or existing_my_paper.get("pdfResourceType")
+    else:
+        final_pdf_url = new_pdf_url
+        final_pdf_name = new_pdf_name
+        final_pdf_public_id = new_pdf_public_id
+        final_pdf_res_type = new_pdf_res_type
+
+    if not final_pdf_url:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Uploading your Base Paper PDF document is mandatory."
+        )
+
     try:
         if existing_my_paper:
-            # Update existing paper title
+            # If PDF was replaced with a new Cloudinary asset, clean up old Cloudinary PDF
+            old_pub_id = existing_my_paper.get("pdfPublicId")
+            old_res_type = existing_my_paper.get("pdfResourceType")
+            if new_pdf_public_id and old_pub_id and old_pub_id != new_pdf_public_id:
+                try:
+                    await delete_image_from_cloudinary(old_pub_id, resource_type=old_res_type)
+                except Exception as exc:
+                    logger.warning("Failed deleting replaced base paper PDF %s: %s", old_pub_id, exc)
+
             paper_id = existing_my_paper.get("paperId")
             await db["base_papers"].update_one(
                 {"rollNumber": roll},
@@ -177,11 +217,14 @@ async def submit_my_paper(req: BasePaperSubmit, current_user: dict = Depends(get
                         "studentName": student["name"],
                         "section": student["section"],
                         "academicYear": student["academicYear"],
+                        "pdfUrl": final_pdf_url,
+                        "pdfFileName": final_pdf_name,
+                        "pdfPublicId": final_pdf_public_id,
+                        "pdfResourceType": final_pdf_res_type,
                         "updatedAt": now
                     }
                 }
             )
-            # Synchronize with students collection
             await db["students"].update_one(
                 {"rollNumber": roll},
                 {
@@ -189,12 +232,14 @@ async def submit_my_paper(req: BasePaperSubmit, current_user: dict = Depends(get
                         "paperId": paper_id,
                         "paperTitle": clean_title,
                         "normalizedTitle": norm_title,
+                        "paperPdfUrl": final_pdf_url,
+                        "paperPdfFileName": final_pdf_name,
                         "paperUpdatedAt": now
                     }
                 }
             )
             return {
-                "message": "Base paper title updated successfully.",
+                "message": "Base paper title and PDF updated successfully.",
                 "paper": {
                     "id": str(existing_my_paper.get("_id") or paper_id),
                     "paperId": paper_id,
@@ -203,11 +248,13 @@ async def submit_my_paper(req: BasePaperSubmit, current_user: dict = Depends(get
                     "studentName": student["name"],
                     "section": student["section"],
                     "academicYear": student["academicYear"],
+                    "pdfUrl": final_pdf_url,
+                    "pdfFileName": final_pdf_name,
+                    "pdfPublicId": final_pdf_public_id,
                     "updatedAt": now
                 }
             }
         else:
-            # Generate new unique Paper ID
             paper_id = f"PID-{uuid.uuid4().hex[:6].upper()}"
             doc = {
                 "paperId": paper_id,
@@ -218,12 +265,15 @@ async def submit_my_paper(req: BasePaperSubmit, current_user: dict = Depends(get
                 "academicYear": student["academicYear"],
                 "title": clean_title,
                 "normalizedTitle": norm_title,
+                "pdfUrl": final_pdf_url,
+                "pdfFileName": final_pdf_name,
+                "pdfPublicId": final_pdf_public_id,
+                "pdfResourceType": final_pdf_res_type,
                 "createdAt": now,
                 "updatedAt": now
             }
             res = await db["base_papers"].insert_one(doc)
 
-            # Synchronize with students collection
             await db["students"].update_one(
                 {"rollNumber": roll},
                 {
@@ -231,6 +281,8 @@ async def submit_my_paper(req: BasePaperSubmit, current_user: dict = Depends(get
                         "paperId": paper_id,
                         "paperTitle": clean_title,
                         "normalizedTitle": norm_title,
+                        "paperPdfUrl": final_pdf_url,
+                        "paperPdfFileName": final_pdf_name,
                         "paperSubmittedAt": now,
                         "paperUpdatedAt": now
                     }
@@ -238,7 +290,7 @@ async def submit_my_paper(req: BasePaperSubmit, current_user: dict = Depends(get
             )
 
             return {
-                "message": "Base paper title added successfully.",
+                "message": "Base paper title and PDF added successfully.",
                 "paper": {
                     "id": str(res.inserted_id),
                     "paperId": paper_id,
@@ -247,13 +299,15 @@ async def submit_my_paper(req: BasePaperSubmit, current_user: dict = Depends(get
                     "studentName": student["name"],
                     "section": student["section"],
                     "academicYear": student["academicYear"],
+                    "pdfUrl": final_pdf_url,
+                    "pdfFileName": final_pdf_name,
+                    "pdfPublicId": final_pdf_public_id,
                     "createdAt": now,
                     "updatedAt": now
                 }
             }
 
     except DuplicateKeyError:
-        # Handle concurrent race condition when two students submit simultaneously
         conflict = await db["base_papers"].find_one({
             "normalizedTitle": norm_title,
             "rollNumber": {"$ne": roll}
@@ -270,10 +324,12 @@ async def submit_my_paper(req: BasePaperSubmit, current_user: dict = Depends(get
             detail="A conflict occurred while registering this base paper title. Please try again."
         )
 
+
 @router.put("/my-paper")
 async def update_my_paper(req: BasePaperSubmit, current_user: dict = Depends(get_current_user)):
     """Explicit PUT endpoint matching POST update logic."""
     return await submit_my_paper(req, current_user)
+
 
 # =========================================================================
 # FEATURE 2: Super Admin & Coordinator - Paper Title Tracking
@@ -291,30 +347,25 @@ async def get_paper_tracking(
 ):
     """
     Returns student paper tracking list with server-enforced role scope,
-    composite filters, search, and dynamic summary counts.
+    composite filters, search, PDF links, and dynamic summary counts.
     """
     db = get_database()
     user_role = (current_user.get("role") or "").lower()
 
-    # Determine scope of sections
     if user_role in ["coordinator", "mentor"]:
         allowed_sections = current_user.get("assignedSections", [])
     else:
-        # Admin / Super Admin: check if admin has specific assignedSections; otherwise all
         admin_sections = current_user.get("assignedSections")
         allowed_sections = admin_sections if (admin_sections and len(admin_sections) > 0) else None
 
-    # Base scope query
     base_query = {}
     if allowed_sections is not None:
         base_query["section"] = {"$in": allowed_sections}
 
-    # Available sections and academic years for dropdowns within user scope
     all_scoped_students = await db["students"].find(base_query, {"section": 1, "academicYear": 1}).to_list(5000)
     avail_sections = sorted(list(set(s.get("section") for s in all_scoped_students if s.get("section"))))
     avail_years = sorted(list(set(s.get("academicYear") for s in all_scoped_students if s.get("academicYear"))), reverse=True)
 
-    # Apply Section Filter
     filtered_query = dict(base_query)
     if section and section.strip() and section != "all":
         sec_clean = section.strip()
@@ -331,15 +382,12 @@ async def get_paper_tracking(
             )
         filtered_query["section"] = sec_clean
 
-    # Apply Academic Year Filter
     if academicYear and academicYear.strip() and academicYear != "all":
         filtered_query["academicYear"] = academicYear.strip()
 
-    # Fetch all students matching section & academic year to compute accurate summary cards
     students_in_filter = await db["students"].find(filtered_query).to_list(10000)
     total_students = len(students_in_filter)
 
-    # Fetch paper records for roll numbers in this set to ensure real-time accuracy
     rolls = [s.get("rollNumber") for s in students_in_filter if s.get("rollNumber")]
     paper_map = {}
     if rolls:
@@ -357,7 +405,6 @@ async def get_paper_tracking(
         else:
             not_selected_count += 1
 
-    # Filter by Selection Status
     filtered_list = []
     status_lower = (status_filter or "all").lower().strip()
     for s in students_in_filter:
@@ -372,6 +419,8 @@ async def get_paper_tracking(
 
         p_title = p.get("title") if p else s.get("paperTitle")
         p_id = p.get("paperId") if p else s.get("paperId")
+        p_pdf_url = p.get("pdfUrl") if p else s.get("paperPdfUrl")
+        p_pdf_name = p.get("pdfFileName") if p else s.get("paperPdfFileName")
         submitted_at_dt = (p.get("createdAt") or p.get("updatedAt")) if p else s.get("paperSubmittedAt")
         submitted_at_str = submitted_at_dt.isoformat() if isinstance(submitted_at_dt, datetime) else str(submitted_at_dt or "")
 
@@ -379,17 +428,18 @@ async def get_paper_tracking(
             PaperTrackingStudentItem(
                 id=str(s.get("_id") or s.get("id")),
                 rollNumber=s.get("rollNumber", ""),
-                name=s.get("name", ""),
+                name=(s.get("name") or s.get("studentName") or "").strip(),
                 section=s.get("section", ""),
                 academicYear=s.get("academicYear", ""),
                 status="Selected" if has_paper else "Not Selected",
                 paperId=p_id if has_paper else None,
                 paperTitle=p_title if has_paper else None,
+                pdfUrl=p_pdf_url if has_paper else None,
+                pdfFileName=p_pdf_name if has_paper else None,
                 submittedAt=submitted_at_str if has_paper else None
             )
         )
 
-    # Search by Name or Roll Number
     if search and search.strip():
         q_norm = search.strip().lower()
         filtered_list = [
@@ -397,7 +447,6 @@ async def get_paper_tracking(
             if q_norm in item.name.lower() or q_norm in item.rollNumber.lower() or (item.paperTitle and q_norm in item.paperTitle.lower())
         ]
 
-    # Sort students by rollNumber
     filtered_list.sort(key=lambda x: x.rollNumber)
 
     total_results = len(filtered_list)
@@ -420,6 +469,7 @@ async def get_paper_tracking(
         totalPages=total_pages
     )
 
+
 # =========================================================================
 # FEATURE 3: Super Admin & Coordinator - Find Related Papers
 # =========================================================================
@@ -429,11 +479,6 @@ async def find_related_papers(
     req: FindRelatedPapersRequest,
     current_user: dict = Depends(require_coordinator_or_admin)
 ):
-    """
-    Finds existing base papers related to the input title within user's role scope.
-    Performs keyword extraction, whole-word matching, frequency counting,
-    and calculates match score % = (matched keywords / total keywords) * 100.
-    """
     raw_query = req.title.strip()
     if not raw_query:
         raise HTTPException(
@@ -444,7 +489,6 @@ async def find_related_papers(
     db = get_database()
     user_role = (current_user.get("role") or "").lower()
 
-    # Determine scope
     if user_role in ["coordinator", "mentor"]:
         allowed_sections = current_user.get("assignedSections", [])
         scope_query = {"section": {"$in": allowed_sections}}
@@ -455,11 +499,9 @@ async def find_related_papers(
         else:
             scope_query = {}
 
-    # 1. Normalize input and extract keywords
     clean_input = re.sub(r"[^\w\s-]", " ", raw_query.lower())
     raw_words = [w.strip() for w in clean_input.split() if w.strip()]
 
-    # Filter stop words and single characters, preserve input order without duplicates
     keywords = []
     seen = set()
     for w in raw_words:
@@ -476,15 +518,12 @@ async def find_related_papers(
         )
 
     total_keywords_count = len(keywords)
-
-    # 2. Compile whole-word regex patterns for each keyword
     regex_map = {
         kw: re.compile(rf"\b{re.escape(kw)}\b", re.IGNORECASE)
         for kw in keywords
     }
     keyword_counts: Dict[str, int] = {kw: 0 for kw in keywords}
 
-    # 3. Retrieve all base papers within the user's scope
     papers_cursor = db["base_papers"].find(scope_query)
     papers = await papers_cursor.to_list(5000)
 
@@ -511,17 +550,17 @@ async def find_related_papers(
                 "studentName": p.get("studentName", ""),
                 "section": p.get("section", ""),
                 "academicYear": p.get("academicYear", ""),
+                "pdfUrl": p.get("pdfUrl"),
+                "pdfFileName": p.get("pdfFileName"),
                 "matchedKeywords": matched_kws,
                 "matchScore": score,
                 "submittedAt": submitted_at_str
             })
 
-    # 4. Sort results by match score descending, then by number of matched keywords, then alphabetically
     matched_results.sort(
         key=lambda x: (-x["matchScore"], -len(x["matchedKeywords"]), x["paperTitle"].lower(), x["studentName"].lower())
     )
 
-    # 5. Assign 1-based ranks
     results = []
     for idx, item in enumerate(matched_results):
         results.append(
@@ -533,6 +572,8 @@ async def find_related_papers(
                 studentName=item["studentName"],
                 section=item["section"],
                 academicYear=item["academicYear"],
+                pdfUrl=item.get("pdfUrl"),
+                pdfFileName=item.get("pdfFileName"),
                 matchedKeywords=item["matchedKeywords"],
                 matchScore=item["matchScore"],
                 submittedAt=item["submittedAt"]

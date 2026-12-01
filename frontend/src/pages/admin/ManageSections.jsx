@@ -11,6 +11,7 @@ import {
   AlertTriangle,
   CheckCircle2,
   Filter,
+  Loader2,
 } from 'lucide-react';
 import { DashboardLayout } from '../../components/layout/DashboardLayout';
 import { DataTable } from '../../components/common/DataTable';
@@ -32,6 +33,7 @@ export const ManageSections = () => {
   const [sectionModalOpen, setSectionModalOpen] = useState(false);
   const [editingSection, setEditingSection] = useState(null);
   const [formData, setFormData] = useState({ academicYear: '2025-2026', sectionName: '' });
+  const [sectionSaving, setSectionSaving] = useState(false);
 
   // Academic Year Modal
   const [yearModalOpen, setYearModalOpen] = useState(false);
@@ -104,6 +106,7 @@ export const ManageSections = () => {
       return;
     }
 
+    setSectionSaving(true);
     try {
       if (editingSection) {
         await sectionsApi.updateSection(editingSection.id, formData);
@@ -116,6 +119,8 @@ export const ManageSections = () => {
       loadData();
     } catch (err) {
       toast.error(err.message || 'Operation failed.');
+    } finally {
+      setSectionSaving(false);
     }
   };
 
@@ -599,16 +604,27 @@ export const ManageSections = () => {
           <div className="flex items-center justify-end gap-3 pt-3 border-t border-jet-750">
             <button
               type="button"
+              disabled={sectionSaving}
               onClick={() => setSectionModalOpen(false)}
-              className="px-4 py-2 rounded-xl text-xs sm:text-sm text-slate-300 bg-jet-800 hover:bg-jet-750 border border-jet-600"
+              className="px-4 py-2 rounded-xl text-xs sm:text-sm text-slate-300 bg-jet-800 hover:bg-jet-750 border border-jet-600 disabled:opacity-50"
             >
               Cancel
             </button>
             <button
               type="submit"
-              className="px-5 py-2 rounded-xl bg-cerulean-600 hover:bg-cerulean-500 text-white text-xs sm:text-sm font-semibold shadow-glow-cerulean/30"
+              disabled={sectionSaving}
+              className="px-5 py-2 rounded-xl bg-cerulean-600 hover:bg-cerulean-500 text-white text-xs sm:text-sm font-semibold shadow-glow-cerulean/30 flex items-center gap-2 disabled:opacity-50"
             >
-              {editingSection ? 'Save Changes' : 'Create Section'}
+              {sectionSaving ? (
+                <>
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  <span>Saving...</span>
+                </>
+              ) : editingSection ? (
+                'Save Changes'
+              ) : (
+                'Create Section'
+              )}
             </button>
           </div>
         </form>
@@ -643,8 +659,9 @@ export const ManageSections = () => {
           <div className="flex items-center justify-end gap-3 pt-3 border-t border-jet-750">
             <button
               type="button"
+              disabled={yearLoading}
               onClick={() => setYearModalOpen(false)}
-              className="px-4 py-2 rounded-xl text-xs sm:text-sm text-slate-300 bg-jet-800 hover:bg-jet-750 border border-jet-600"
+              className="px-4 py-2 rounded-xl text-xs sm:text-sm text-slate-300 bg-jet-800 hover:bg-jet-750 border border-jet-600 disabled:opacity-50"
             >
               Cancel
             </button>
@@ -653,7 +670,14 @@ export const ManageSections = () => {
               disabled={yearLoading}
               className="px-5 py-2 rounded-xl bg-cerulean-600 hover:bg-cerulean-500 text-white text-xs sm:text-sm font-semibold shadow-glow-cerulean/30 flex items-center gap-2 disabled:opacity-50"
             >
-              {yearLoading ? 'Saving...' : 'Add Academic Year'}
+              {yearLoading ? (
+                <>
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  <span>Saving...</span>
+                </>
+              ) : (
+                'Add Academic Year'
+              )}
             </button>
           </div>
         </form>

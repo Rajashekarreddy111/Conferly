@@ -57,6 +57,7 @@ class Settings:
     
     # Upload limits
     MAX_UPLOAD_SIZE_MB: int = 5
+    MAX_PDF_UPLOAD_SIZE_MB: int = 10
     ALLOWED_EXTENSIONS: List[str] = [".png", ".jpg", ".jpeg", ".pdf", ".webp"]
 
     # Cloudinary Image Storage

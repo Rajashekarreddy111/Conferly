@@ -20,6 +20,7 @@ import { conferencesApi } from '../../api/conferencesApi';
 import { applicationsApi } from '../../api/applicationsApi';
 import { notificationsApi } from '../../api/notificationsApi';
 import { papersApi } from '../../api/papersApi';
+import { resolveFileUrl } from '../../api/apiClient';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
 import {
@@ -152,8 +153,8 @@ export const StudentDashboard = () => {
 
   return (
     <DashboardLayout
-      title={`Welcome, ${user?.name || 'Student'}`}
-      subtitle={`Roll Number: ${user?.rollNumber} | Class Section: ${user?.section} (${user?.academicYear})`}
+      title={`Welcome, ${user?.name || user?.studentName || user?.rollNumber || 'Student'}`}
+      subtitle={`Roll Number: ${user?.rollNumber || 'N/A'} | Class Section: ${user?.section || 'N/A'} (${user?.academicYear || 'N/A'})`}
     >
       {loading ? (
         <LoadingSpinner text="Retrieving your eligible conference listings..." />
@@ -213,13 +214,27 @@ export const StudentDashboard = () => {
               </div>
             </div>
 
-            <Link
-              to="/student/base-paper"
-              className="inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold text-white bg-cerulean-600 hover:bg-cerulean-500 transition-colors shadow-sm shrink-0"
-            >
-              <span>{myPaper?.hasPaper ? 'View & Edit Title' : 'Add Base Paper Title'}</span>
-              <ArrowRight className="w-3.5 h-3.5" />
-            </Link>
+            <div className="flex items-center gap-2 shrink-0">
+              {myPaper?.hasPaper && myPaper?.paper?.pdfUrl && (
+                <a
+                  href={resolveFileUrl(myPaper.paper.pdfUrl)}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold text-cerulean-300 bg-jet-800 hover:bg-jet-750 border border-cerulean-500/30 transition-colors shrink-0"
+                >
+                  <span>View PDF</span>
+                  <ExternalLink className="w-3.5 h-3.5" />
+                </a>
+              )}
+
+              <Link
+                to="/student/base-paper"
+                className="inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold text-white bg-cerulean-600 hover:bg-cerulean-500 transition-colors shadow-sm shrink-0"
+              >
+                <span>{myPaper?.hasPaper ? 'View & Edit Title' : 'Add Base Paper Title'}</span>
+                <ArrowRight className="w-3.5 h-3.5" />
+              </Link>
+            </div>
           </div>
 
           {/* Approaching Deadline Urgent Banner (&le; 24h & Not Applied) */}
@@ -393,10 +408,11 @@ export const StudentDashboard = () => {
           <div className="flex items-center justify-end gap-3 pt-3 border-t border-jet-750">
             <button
               type="button"
+              disabled={applyModal.uploading}
               onClick={() =>
                 setApplyModal({ isOpen: false, conference: null, proofFile: null, uploading: false })
               }
-              className="px-4 py-2 rounded-xl text-xs sm:text-sm text-slate-300 bg-jet-800 hover:bg-jet-750 border border-jet-600"
+              className="px-4 py-2 rounded-xl text-xs sm:text-sm text-slate-300 bg-jet-800 hover:bg-jet-750 border border-jet-600 disabled:opacity-50"
             >
               Cancel
             </button>

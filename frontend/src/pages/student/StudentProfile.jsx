@@ -18,10 +18,12 @@ export const StudentProfile = () => {
         <div className="p-6 rounded-2xl bg-jet-900 border border-jet-700/60 shadow-card-dark space-y-5">
           <div className="flex items-center gap-4">
             <div className="w-16 h-16 rounded-2xl bg-gradient-to-tr from-cyan-600 to-cerulean-500 flex items-center justify-center text-white text-2xl font-bold shadow-glow-cerulean/20">
-              {user?.name ? user.name.charAt(0) : 'S'}
+              {(user?.name || user?.studentName || user?.rollNumber || 'S').charAt(0).toUpperCase()}
             </div>
             <div>
-              <h3 className="text-lg font-bold text-white">{user?.name}</h3>
+              <h3 className="text-lg font-bold text-white">
+                {user?.name || user?.studentName || user?.rollNumber || 'Student'}
+              </h3>
               <p className="text-xs font-mono text-cerulean-400 font-bold mt-0.5">
                 Roll No: {user?.rollNumber}
               </p>
@@ -30,6 +32,10 @@ export const StudentProfile = () => {
           </div>
 
           <div className="divide-y divide-jet-750 text-xs">
+            <div className="py-2.5 flex items-center justify-between">
+              <span className="text-slate-400">Full Name:</span>
+              <span className="font-bold text-white">{user?.name || user?.studentName || 'N/A'}</span>
+            </div>
             <div className="py-2.5 flex items-center justify-between">
               <span className="text-slate-400">Class Section:</span>
               <span className="font-bold text-white">{user?.section}</span>

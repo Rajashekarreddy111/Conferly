@@ -352,10 +352,11 @@ export const AllConferences = () => {
           <div className="flex items-center justify-end gap-3 pt-3 border-t border-jet-750">
             <button
               type="button"
+              disabled={applyModal.uploading}
               onClick={() =>
                 setApplyModal({ isOpen: false, conference: null, proofFile: null, uploading: false })
               }
-              className="px-4 py-2 rounded-xl text-xs sm:text-sm text-slate-300 bg-jet-800 hover:bg-jet-750 border border-jet-600"
+              className="px-4 py-2 rounded-xl text-xs sm:text-sm text-slate-300 bg-jet-800 hover:bg-jet-750 border border-jet-600 disabled:opacity-50"
             >
               Cancel
             </button>

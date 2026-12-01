@@ -9,20 +9,36 @@ export const AuthProvider = ({ children }) => {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    try {
-      const storedToken = localStorage.getItem('conf_auth_token');
-      const storedUser = localStorage.getItem('conf_auth_user');
-      if (storedToken && storedUser) {
-        setToken(storedToken);
-        setUser(JSON.parse(storedUser));
+    let isMounted = true;
+    const initAuth = async () => {
+      try {
+        const storedToken = localStorage.getItem('conf_auth_token');
+        const storedUser = localStorage.getItem('conf_auth_user');
+        if (storedToken && storedUser) {
+          setToken(storedToken);
+          setUser(JSON.parse(storedUser));
+          try {
+            const freshUser = await authApi.getMe();
+            if (isMounted && freshUser) {
+              setUser(freshUser);
+              localStorage.setItem('conf_auth_user', JSON.stringify(freshUser));
+            }
+          } catch {
+            // Keep existing local session unless explicitly logged out
+          }
+        }
+      } catch (err) {
+        console.error('Failed to parse stored authentication:', err);
+        localStorage.removeItem('conf_auth_token');
+        localStorage.removeItem('conf_auth_user');
+      } finally {
+        if (isMounted) setLoading(false);
       }
-    } catch (err) {
-      console.error('Failed to parse stored authentication:', err);
-      localStorage.removeItem('conf_auth_token');
-      localStorage.removeItem('conf_auth_user');
-    } finally {
-      setLoading(false);
-    }
+    };
+    initAuth();
+    return () => {
+      isMounted = false;
+    };
   }, []);
 
   const login = async ({ identifier, password, role }) => {

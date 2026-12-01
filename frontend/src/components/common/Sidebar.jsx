@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { NavLink, useNavigate } from 'react-router-dom';
 import {
   LayoutDashboard,
@@ -19,12 +19,18 @@ import {
   FileText,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
+import { LogoutConfirmModal } from './LogoutConfirmModal';
 
 export const Sidebar = ({ isOpen, onClose }) => {
   const { user, logout } = useAuth();
   const navigate = useNavigate();
+  const [logoutConfirmOpen, setLogoutConfirmOpen] = useState(false);
+  const [loggingOut, setLoggingOut] = useState(false);
 
-  const handleLogout = () => {
+  const displayName = user?.name || user?.studentName || user?.rollNumber || user?.email || 'Account';
+
+  const handleConfirmLogout = () => {
+    setLoggingOut(true);
     logout();
     navigate('/login');
   };
@@ -105,7 +111,7 @@ export const Sidebar = ({ isOpen, onClose }) => {
             <p className="text-[10px] uppercase font-bold text-slate-400 tracking-wider">
               Current Session
             </p>
-            <p className="text-xs font-semibold text-white truncate mt-0.5">{user?.name}</p>
+            <p className="text-xs font-semibold text-white truncate mt-0.5">{displayName}</p>
             <span className="inline-block mt-1 text-[10px] font-semibold text-cerulean-300 bg-cerulean-950/60 px-2 py-0.5 rounded border border-cerulean-500/30 uppercase tracking-wide">
               {user?.role} Portal
             </span>
@@ -141,7 +147,7 @@ export const Sidebar = ({ isOpen, onClose }) => {
         {/* Footer Logout */}
         <div className="p-4 border-t border-jet-700/60 bg-jet-900/40 shrink-0">
           <button
-            onClick={handleLogout}
+            onClick={() => setLogoutConfirmOpen(true)}
             className="w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs sm:text-sm font-medium text-neonrose-400 hover:text-neonrose-300 hover:bg-neonrose-950/30 border border-neonrose-500/20 transition-all"
           >
             <LogOut className="w-4 h-4" />
@@ -149,6 +155,13 @@ export const Sidebar = ({ isOpen, onClose }) => {
           </button>
         </div>
       </aside>
+
+      <LogoutConfirmModal
+        isOpen={logoutConfirmOpen}
+        onClose={() => setLogoutConfirmOpen(false)}
+        onConfirm={handleConfirmLogout}
+        isLoading={loggingOut}
+      />
     </>
   );
 };

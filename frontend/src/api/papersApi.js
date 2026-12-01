@@ -15,27 +15,55 @@ export const papersApi = {
   },
 
   /**
-   * Submits or creates a student's base paper title.
+   * Uploads the Base Paper PDF to Cloudinary (or GridFS fallback) and returns fileUrl/publicId.
    */
-  submitMyPaper: async (title) => {
+  uploadBasePaperPdf: async (file) => {
     try {
-      const response = await apiClient.post('/papers/my-paper', { title });
+      const formData = new FormData();
+      formData.append('paper', file);
+      const response = await apiClient.post('/upload/base-paper', formData, {
+        headers: { 'Content-Type': 'multipart/form-data' },
+        timeout: 60000,
+      });
       return response.data;
     } catch (err) {
-      const msg = err.response?.data?.detail || err.message || 'Failed to submit base paper title';
+      const msg = err.response?.data?.detail || err.message || 'Failed to upload Base Paper PDF';
       throw new Error(msg);
     }
   },
 
   /**
-   * Updates an existing base paper title.
+   * Submits or creates a student's base paper title & mandatory PDF metadata.
    */
-  updateMyPaper: async (title) => {
+  submitMyPaper: async (payloadOrTitle) => {
+    const payload =
+      typeof payloadOrTitle === 'string'
+        ? { title: payloadOrTitle }
+        : payloadOrTitle;
+
     try {
-      const response = await apiClient.put('/papers/my-paper', { title });
+      const response = await apiClient.post('/papers/my-paper', payload);
       return response.data;
     } catch (err) {
-      const msg = err.response?.data?.detail || err.message || 'Failed to update base paper title';
+      const msg = err.response?.data?.detail || err.message || 'Failed to submit base paper';
+      throw new Error(msg);
+    }
+  },
+
+  /**
+   * Updates an existing base paper title & PDF metadata.
+   */
+  updateMyPaper: async (payloadOrTitle) => {
+    const payload =
+      typeof payloadOrTitle === 'string'
+        ? { title: payloadOrTitle }
+        : payloadOrTitle;
+
+    try {
+      const response = await apiClient.put('/papers/my-paper', payload);
+      return response.data;
+    } catch (err) {
+      const msg = err.response?.data?.detail || err.message || 'Failed to update base paper';
       throw new Error(msg);
     }
   },

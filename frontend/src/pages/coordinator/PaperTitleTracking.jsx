@@ -13,11 +13,13 @@ import {
   Layers,
   Calendar,
   Sparkles,
+  ExternalLink,
 } from 'lucide-react';
 import { DashboardLayout } from '../../components/layout/DashboardLayout';
 import { StatCard } from '../../components/common/StatCard';
 import { LoadingSpinner } from '../../components/common/LoadingSpinner';
 import { papersApi } from '../../api/papersApi';
+import { resolveFileUrl } from '../../api/apiClient';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
 
@@ -112,29 +114,29 @@ export const PaperTitleTracking = () => {
         {/* 3 Summary Cards */}
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
           <StatCard
-            label="Total Students"
+            title="Total"
             value={data.summary.totalStudents}
             icon={Users}
-            variant="default"
-            description="Students within your scope"
+            variant="cerulean"
+            subtitle="Students within your scope"
           />
           <StatCard
-            label="Selected Paper Title"
+            title="Applied"
             value={data.summary.selectedCount}
             icon={CheckCircle2}
-            variant="success"
-            description={
+            variant="emerald"
+            subtitle={
               data.summary.totalStudents > 0
-                ? `${Math.round((data.summary.selectedCount / data.summary.totalStudents) * 100)}% registered`
-                : '0% registered'
+                ? `${Math.round((data.summary.selectedCount / data.summary.totalStudents) * 100)}% paper title selected`
+                : '0% paper title selected'
             }
           />
           <StatCard
-            label="Not Selected Yet"
+            title="Pending"
             value={data.summary.notSelectedCount}
             icon={AlertCircle}
-            variant="danger"
-            description="Pending base paper approval"
+            variant="rose"
+            subtitle="Yet to add base paper title"
           />
         </div>
 
@@ -251,6 +253,7 @@ export const PaperTitleTracking = () => {
                     <th className="py-3.5 px-4">Academic Year</th>
                     <th className="py-3.5 px-4">Status</th>
                     <th className="py-3.5 px-4">Paper Title</th>
+                    <th className="py-3.5 px-4 text-right">Base Paper PDF</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-jet-800">
@@ -262,7 +265,7 @@ export const PaperTitleTracking = () => {
                           {student.rollNumber}
                         </td>
                         <td className="py-3.5 px-4 font-medium text-white whitespace-nowrap">
-                          {student.name}
+                          {student.name || 'N/A'}
                         </td>
                         <td className="py-3.5 px-4 whitespace-nowrap">
                           <span className="px-2 py-0.5 rounded text-xs font-semibold bg-jet-800 text-slate-300 border border-jet-700">
@@ -301,6 +304,23 @@ export const PaperTitleTracking = () => {
                             <span className="text-slate-500 italic text-xs">
                               No paper registered yet
                             </span>
+                          )}
+                        </td>
+                        <td className="py-3.5 px-4 text-right whitespace-nowrap">
+                          {isSelected && student.pdfUrl ? (
+                            <a
+                              href={resolveFileUrl(student.pdfUrl)}
+                              target="_blank"
+                              rel="noreferrer"
+                              title={student.pdfFileName || 'Open Base Paper PDF'}
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-cerulean-600/20 hover:bg-cerulean-600/30 text-cerulean-300 border border-cerulean-500/40 text-xs font-semibold transition-all"
+                            >
+                              <FileText className="w-3.5 h-3.5" />
+                              <span>View PDF</span>
+                              <ExternalLink className="w-3 h-3" />
+                            </a>
+                          ) : (
+                            <span className="text-slate-500 text-xs italic">—</span>
                           )}
                         </td>
                       </tr>

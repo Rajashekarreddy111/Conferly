@@ -61,9 +61,12 @@ export const coordinatorsApi = {
     }
   },
 
-  resetCoordinatorPassword: async (id) => {
+  resetCoordinatorPassword: async (id, { newPassword, confirmPassword }) => {
     try {
-      const response = await apiClient.post(`/coordinators/${id}/reset-password`);
+      const response = await apiClient.post(`/coordinators/${id}/reset-password`, {
+        newPassword,
+        confirmPassword,
+      });
       return response.data;
     } catch (err) {
       const msg = err.response?.data?.detail || err.message || 'Failed to reset coordinator password';
@@ -73,7 +76,11 @@ export const coordinatorsApi = {
 
   importCoordinatorsBulk: async (validRows) => {
     try {
-      const response = await apiClient.post('/coordinators/import-bulk', { coordinators: validRows });
+      const response = await apiClient.post(
+        '/coordinators/import-bulk',
+        { coordinators: validRows },
+        { timeout: 120000 }
+      );
       return response.data;
     } catch (err) {
       const msg = err.response?.data?.detail || err.message || 'Failed to bulk import coordinators';

@@ -9,10 +9,10 @@ import {
   Layers,
   Search,
   CheckCircle2,
-  Copy,
   Trash2,
   Eye,
   EyeOff,
+  Loader2,
 } from 'lucide-react';
 import { DashboardLayout } from '../../components/layout/DashboardLayout';
 import { DataTable } from '../../components/common/DataTable';
@@ -51,11 +51,18 @@ export const ManageCoordinators = () => {
   const [resetModal, setResetModal] = useState({
     isOpen: false,
     coord: null,
-    tempPassword: '',
+    newPassword: '',
+    confirmPassword: '',
+    showNewPassword: false,
+    showConfirmPassword: false,
+    isLoading: false,
+    error: '',
   });
 
   // Excel Bulk Import Modal
   const [excelModalOpen, setExcelModalOpen] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [actionLoadingId, setActionLoadingId] = useState(null);
 
   const toast = useToast();
 
@@ -122,6 +129,7 @@ export const ManageCoordinators = () => {
       return;
     }
 
+    setSaving(true);
     try {
       if (editingCoord) {
         await coordinatorsApi.updateCoordinator(editingCoord.id, formData);
@@ -134,30 +142,78 @@ export const ManageCoordinators = () => {
       loadData();
     } catch (err) {
       toast.error(err.message || 'Operation failed.');
+    } finally {
+      setSaving(false);
     }
   };
 
   const handleToggleStatus = async (coord) => {
+    setActionLoadingId(`status-${coord.id}`);
     try {
       const res = await coordinatorsApi.toggleCoordinatorStatus(coord.id, coord.status);
       toast.success(`Coordinator account is now ${res.status}.`);
       loadData();
     } catch (err) {
       toast.error(err.message || 'Status toggle failed.');
+    } finally {
+      setActionLoadingId(null);
     }
   };
 
-  const handleResetPassword = async (coord) => {
+  const handleResetPassword = (coord) => {
+    setResetModal({
+      isOpen: true,
+      coord,
+      newPassword: '',
+      confirmPassword: '',
+      showNewPassword: false,
+      showConfirmPassword: false,
+      isLoading: false,
+      error: '',
+    });
+  };
+
+  const handleConfirmResetPassword = async (e) => {
+    e.preventDefault();
+    if (!resetModal.coord) return;
+
+    if (!resetModal.newPassword || resetModal.newPassword.length < 6) {
+      setResetModal((prev) => ({
+        ...prev,
+        error: 'Password must be at least 6 characters long.',
+      }));
+      return;
+    }
+
+    if (resetModal.newPassword !== resetModal.confirmPassword) {
+      setResetModal((prev) => ({
+        ...prev,
+        error: 'Set Password and Confirm Password do not match.',
+      }));
+      return;
+    }
+
+    setResetModal((prev) => ({ ...prev, isLoading: true, error: '' }));
     try {
-      const res = await coordinatorsApi.resetCoordinatorPassword(coord.id);
-      setResetModal({
-        isOpen: true,
-        coord,
-        tempPassword: res.temporaryPassword,
+      const res = await coordinatorsApi.resetCoordinatorPassword(resetModal.coord.id, {
+        newPassword: resetModal.newPassword,
+        confirmPassword: resetModal.confirmPassword,
       });
-      toast.success('Password successfully reset.');
+      toast.success(res.message || `Password updated for ${resetModal.coord.name}.`);
+      setResetModal({
+        isOpen: false,
+        coord: null,
+        newPassword: '',
+        confirmPassword: '',
+        showNewPassword: false,
+        showConfirmPassword: false,
+        isLoading: false,
+        error: '',
+      });
     } catch (err) {
-      toast.error(err.message || 'Password reset failed.');
+      const errMsg = err.message || 'Password reset failed.';
+      setResetModal((prev) => ({ ...prev, isLoading: false, error: errMsg }));
+      toast.error(errMsg);
     }
   };
 
@@ -244,22 +300,32 @@ export const ManageCoordinators = () => {
 
           <button
             onClick={() => handleResetPassword(row)}
+            disabled={actionLoadingId === `reset-${row.id}`}
             title="Reset Password"
-            className="p-1.5 rounded-lg text-amber-400 hover:text-amber-300 bg-amber-950/40 hover:bg-amber-950/70 border border-amber-600/40"
+            className="p-1.5 rounded-lg text-amber-400 hover:text-amber-300 bg-amber-950/40 hover:bg-amber-950/70 border border-amber-600/40 disabled:opacity-50"
           >
-            <KeyRound className="w-3.5 h-3.5" />
+            {actionLoadingId === `reset-${row.id}` ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            ) : (
+              <KeyRound className="w-3.5 h-3.5" />
+            )}
           </button>
 
           <button
             onClick={() => handleToggleStatus(row)}
+            disabled={actionLoadingId === `status-${row.id}`}
             title={row.status === 'Active' ? 'Deactivate Account' : 'Reactivate Account'}
-            className={`p-1.5 rounded-lg border ${
+            className={`p-1.5 rounded-lg border disabled:opacity-50 ${
               row.status === 'Active'
                 ? 'text-amber-400 hover:text-amber-300 bg-amber-950/40 border-amber-600/40'
                 : 'text-emerald-400 hover:text-emerald-300 bg-emerald-950/40 border-emerald-600/40'
             }`}
           >
-            <Power className="w-3.5 h-3.5" />
+            {actionLoadingId === `status-${row.id}` ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            ) : (
+              <Power className="w-3.5 h-3.5" />
+            )}
           </button>
 
           <button
@@ -407,49 +473,182 @@ export const ManageCoordinators = () => {
           <div className="flex items-center justify-end gap-3 pt-3 border-t border-jet-750">
             <button
               type="button"
+              disabled={saving}
               onClick={() => setModalOpen(false)}
-              className="px-4 py-2 rounded-xl text-xs sm:text-sm text-slate-300 bg-jet-800 hover:bg-jet-750 border border-jet-600"
+              className="px-4 py-2 rounded-xl text-xs sm:text-sm text-slate-300 bg-jet-800 hover:bg-jet-750 border border-jet-600 disabled:opacity-50"
             >
               Cancel
             </button>
             <button
               type="submit"
-              className="px-5 py-2 rounded-xl bg-cerulean-600 hover:bg-cerulean-500 text-white text-xs sm:text-sm font-semibold shadow-glow-cerulean/30"
+              disabled={saving}
+              className="px-5 py-2 rounded-xl bg-cerulean-600 hover:bg-cerulean-500 text-white text-xs sm:text-sm font-semibold shadow-glow-cerulean/30 flex items-center gap-2 disabled:opacity-50"
             >
-              {editingCoord ? 'Save Changes' : 'Create Coordinator'}
+              {saving ? (
+                <>
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  <span>Saving...</span>
+                </>
+              ) : editingCoord ? (
+                'Save Changes'
+              ) : (
+                'Create Coordinator'
+              )}
             </button>
           </div>
         </form>
       </Modal>
 
-      {/* Temporary Password Reset Feedback Modal */}
+      {/* Set / Confirm Coordinator Password Modal */}
       <Modal
         isOpen={resetModal.isOpen}
-        onClose={() => setResetModal({ isOpen: false, coord: null, tempPassword: '' })}
-        title="Password Reset Successful"
+        onClose={() => {
+          if (!resetModal.isLoading) {
+            setResetModal({
+              isOpen: false,
+              coord: null,
+              newPassword: '',
+              confirmPassword: '',
+              showNewPassword: false,
+              showConfirmPassword: false,
+              isLoading: false,
+              error: '',
+            });
+          }
+        }}
+        title="Reset Coordinator Password"
+        subtitle={
+          resetModal.coord
+            ? `Set a new password for ${resetModal.coord.name} (${resetModal.coord.email})`
+            : ''
+        }
         maxWidth="max-w-md"
       >
-        <div className="space-y-4 text-center">
-          <div className="p-4 rounded-xl bg-emerald-950/40 border border-emerald-500/40 text-emerald-200">
-            <CheckCircle2 className="w-8 h-8 text-emerald-400 mx-auto mb-2" />
-            <p className="text-xs">
-              Password has been reset for coordinator{' '}
-              <strong className="text-white">{resetModal.coord?.name}</strong>.
-            </p>
-            <div className="mt-3 p-2.5 rounded-lg bg-jet-900 border border-emerald-500/40 font-mono text-base font-bold text-emerald-300 select-all">
-              {resetModal.tempPassword}
+        <form onSubmit={handleConfirmResetPassword} className="space-y-4">
+          {resetModal.error && (
+            <div className="p-3 rounded-xl bg-neonrose-950/50 border border-neonrose-500/40 text-xs text-neonrose-200">
+              {resetModal.error}
             </div>
-            <p className="text-[11px] text-slate-400 mt-2">
-              Share this temporary password securely with the coordinator. They will be prompted to change it upon login.
-            </p>
+          )}
+
+          <div>
+            <label className="block text-xs font-semibold text-slate-300 mb-1.5">
+              Set Password
+            </label>
+            <div className="relative">
+              <input
+                type={resetModal.showNewPassword ? 'text' : 'password'}
+                required
+                minLength={6}
+                disabled={resetModal.isLoading}
+                value={resetModal.newPassword}
+                onChange={(e) =>
+                  setResetModal((prev) => ({
+                    ...prev,
+                    newPassword: e.target.value,
+                    error: '',
+                  }))
+                }
+                placeholder="Enter new password (min. 6 characters)"
+                className="w-full pl-3.5 pr-10 py-2 bg-jet-800 border border-jet-600 rounded-xl text-xs sm:text-sm text-white placeholder-slate-500 focus:outline-none focus:border-cerulean-500 disabled:opacity-60"
+              />
+              <button
+                type="button"
+                onClick={() =>
+                  setResetModal((prev) => ({
+                    ...prev,
+                    showNewPassword: !prev.showNewPassword,
+                  }))
+                }
+                className="absolute inset-y-0 right-0 pr-3 flex items-center text-slate-400 hover:text-slate-200 transition-colors"
+                aria-label={resetModal.showNewPassword ? 'Hide password' : 'Show password'}
+              >
+                {resetModal.showNewPassword ? (
+                  <EyeOff className="w-4 h-4" />
+                ) : (
+                  <Eye className="w-4 h-4" />
+                )}
+              </button>
+            </div>
           </div>
-          <button
-            onClick={() => setResetModal({ isOpen: false, coord: null, tempPassword: '' })}
-            className="px-5 py-2 rounded-xl bg-cerulean-600 hover:bg-cerulean-500 text-white text-xs sm:text-sm font-semibold"
-          >
-            Done
-          </button>
-        </div>
+
+          <div>
+            <label className="block text-xs font-semibold text-slate-300 mb-1.5">
+              Confirm Password
+            </label>
+            <div className="relative">
+              <input
+                type={resetModal.showConfirmPassword ? 'text' : 'password'}
+                required
+                minLength={6}
+                disabled={resetModal.isLoading}
+                value={resetModal.confirmPassword}
+                onChange={(e) =>
+                  setResetModal((prev) => ({
+                    ...prev,
+                    confirmPassword: e.target.value,
+                    error: '',
+                  }))
+                }
+                placeholder="Re-enter new password"
+                className="w-full pl-3.5 pr-10 py-2 bg-jet-800 border border-jet-600 rounded-xl text-xs sm:text-sm text-white placeholder-slate-500 focus:outline-none focus:border-cerulean-500 disabled:opacity-60"
+              />
+              <button
+                type="button"
+                onClick={() =>
+                  setResetModal((prev) => ({
+                    ...prev,
+                    showConfirmPassword: !prev.showConfirmPassword,
+                  }))
+                }
+                className="absolute inset-y-0 right-0 pr-3 flex items-center text-slate-400 hover:text-slate-200 transition-colors"
+                aria-label={resetModal.showConfirmPassword ? 'Hide password' : 'Show password'}
+              >
+                {resetModal.showConfirmPassword ? (
+                  <EyeOff className="w-4 h-4" />
+                ) : (
+                  <Eye className="w-4 h-4" />
+                )}
+              </button>
+            </div>
+          </div>
+
+          <div className="flex items-center justify-end gap-3 pt-3 border-t border-jet-750">
+            <button
+              type="button"
+              disabled={resetModal.isLoading}
+              onClick={() =>
+                setResetModal({
+                  isOpen: false,
+                  coord: null,
+                  newPassword: '',
+                  confirmPassword: '',
+                  showNewPassword: false,
+                  showConfirmPassword: false,
+                  isLoading: false,
+                  error: '',
+                })
+              }
+              className="px-4 py-2 rounded-xl text-xs sm:text-sm text-slate-300 bg-jet-800 hover:bg-jet-750 border border-jet-600 disabled:opacity-50"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={resetModal.isLoading}
+              className="px-5 py-2 rounded-xl bg-cerulean-600 hover:bg-cerulean-500 text-white text-xs sm:text-sm font-semibold shadow-glow-cerulean/30 flex items-center gap-2 disabled:opacity-50"
+            >
+              {resetModal.isLoading ? (
+                <>
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  <span>Updating...</span>
+                </>
+              ) : (
+                <span>Update Password</span>
+              )}
+            </button>
+          </div>
+        </form>
       </Modal>
 
       {/* Excel Bulk Importer */}

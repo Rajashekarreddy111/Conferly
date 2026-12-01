@@ -4,6 +4,10 @@ from datetime import datetime
 
 class BasePaperSubmit(BaseModel):
     title: str = Field(..., min_length=3, max_length=400, description="Base paper title")
+    pdfUrl: Optional[str] = Field(None, description="Cloudinary or uploaded URL for the base paper PDF")
+    pdfFileName: Optional[str] = None
+    pdfPublicId: Optional[str] = None
+    pdfResourceType: Optional[str] = None
 
 class BasePaperResponse(BaseModel):
     id: str
@@ -13,6 +17,9 @@ class BasePaperResponse(BaseModel):
     studentName: str
     section: str
     academicYear: str
+    pdfUrl: Optional[str] = None
+    pdfFileName: Optional[str] = None
+    pdfPublicId: Optional[str] = None
     createdAt: Optional[datetime] = None
     updatedAt: Optional[datetime] = None
 
@@ -29,6 +36,8 @@ class PaperTrackingStudentItem(BaseModel):
     status: str  # "Selected" | "Not Selected"
     paperId: Optional[str] = None
     paperTitle: Optional[str] = None
+    pdfUrl: Optional[str] = None
+    pdfFileName: Optional[str] = None
     submittedAt: Optional[str] = None
 
 class PaperTrackingSummary(BaseModel):
@@ -57,6 +66,8 @@ class RelatedPaperResult(BaseModel):
     studentName: str
     section: str
     academicYear: str
+    pdfUrl: Optional[str] = None
+    pdfFileName: Optional[str] = None
     matchedKeywords: List[str]
     matchScore: float
     submittedAt: Optional[str] = None

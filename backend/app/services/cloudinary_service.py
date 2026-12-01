@@ -53,6 +53,37 @@ def validate_image_file(filename: str, file_size: int):
         )
 
 
+def validate_pdf_file(filename: str, file_size: int, file_bytes: Optional[bytes] = None):
+    """
+    Strictly validates that an uploaded base paper is a valid PDF within size limit (10MB).
+    """
+    ext = os.path.splitext(filename)[1].lower() if filename else ""
+    if ext != ".pdf":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid file format. Only PDF (.pdf) files are accepted for Base Papers.",
+        )
+
+    if file_size == 0:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Uploaded PDF file is empty.",
+        )
+
+    max_bytes = settings.MAX_PDF_UPLOAD_SIZE_MB * 1024 * 1024
+    if file_size > max_bytes:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"PDF file exceeds maximum allowed size of {settings.MAX_PDF_UPLOAD_SIZE_MB}MB.",
+        )
+
+    if file_bytes is not None and not file_bytes.lstrip().startswith(b"%PDF"):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid PDF content. Please upload a valid PDF document.",
+        )
+
+
 async def upload_image_to_cloudinary(
     file_bytes: bytes,
     filename: str,
@@ -61,7 +92,7 @@ async def upload_image_to_cloudinary(
 ) -> Dict[str, Any]:
     """
     Uploads an image/document buffer directly to Cloudinary.
-    Returns a dict containing 'secure_url', 'public_id', 'format', and 'bytes'.
+    Returns a dict containing 'secure_url', 'public_id', 'format', 'resource_type', and 'bytes'.
     """
     validate_image_file(filename, len(file_bytes))
 
@@ -71,11 +102,11 @@ async def upload_image_to_cloudinary(
             "secure_url": f"/api/upload/file/mock_{os.path.basename(filename)}",
             "public_id": f"mock_{os.path.basename(filename)}",
             "format": os.path.splitext(filename)[1].replace(".", ""),
+            "resource_type": "image",
             "bytes": len(file_bytes),
         }
 
     try:
-        # Determine resource type: images and pdfs
         file_io = io.BytesIO(file_bytes)
         upload_result = cloudinary.uploader.upload(
             file_io,
@@ -90,20 +121,69 @@ async def upload_image_to_cloudinary(
             "secure_url": upload_result.get("secure_url"),
             "public_id": upload_result.get("public_id"),
             "format": upload_result.get("format"),
+            "resource_type": upload_result.get("resource_type", "image"),
             "bytes": upload_result.get("bytes", len(file_bytes)),
         }
     except Exception as exc:
         logger.error("Cloudinary upload failed for %s: %s", filename, exc)
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
-            detail=f"Cloudinary image upload failed: {str(exc)}",
+            detail=f"Cloudinary upload failed: {str(exc)}",
         )
 
 
-async def delete_image_from_cloudinary(public_id: Optional[str]) -> bool:
+async def upload_pdf_to_cloudinary(
+    file_bytes: bytes,
+    filename: str,
+    folder: str = "conferly/base_papers",
+) -> Dict[str, Any]:
+    """
+    Validates and uploads a Base Paper PDF to Cloudinary.
+    """
+    validate_pdf_file(filename, len(file_bytes), file_bytes)
+
+    if not is_cloudinary_configured():
+        logger.warning("Cloudinary not configured. Fallback upload will be used.")
+        return {
+            "secure_url": f"/api/upload/file/mock_{os.path.basename(filename)}",
+            "public_id": f"mock_{os.path.basename(filename)}",
+            "format": "pdf",
+            "resource_type": "raw",
+            "bytes": len(file_bytes),
+        }
+
+    try:
+        file_io = io.BytesIO(file_bytes)
+        upload_result = cloudinary.uploader.upload(
+            file_io,
+            folder=folder,
+            resource_type="auto",
+            use_filename=True,
+            unique_filename=True,
+            overwrite=False,
+        )
+        return {
+            "secure_url": upload_result.get("secure_url"),
+            "public_id": upload_result.get("public_id"),
+            "format": upload_result.get("format") or "pdf",
+            "resource_type": upload_result.get("resource_type", "image"),
+            "bytes": upload_result.get("bytes", len(file_bytes)),
+        }
+    except Exception as exc:
+        logger.error("Cloudinary PDF upload failed for %s: %s", filename, exc)
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"Cloudinary PDF upload failed: {str(exc)}",
+        )
+
+
+async def delete_image_from_cloudinary(
+    public_id: Optional[str],
+    resource_type: Optional[str] = None,
+) -> bool:
     """
     Deletes an asset from Cloudinary by its public_id.
-    Safely ignores empty or mock IDs.
+    Safely ignores empty or mock/local IDs.
     """
     if not public_id or public_id.startswith("mock_") or public_id.startswith("local_"):
         return True
@@ -112,11 +192,14 @@ async def delete_image_from_cloudinary(public_id: Optional[str]) -> bool:
         logger.warning("Cloudinary not configured, skipping deletion of %s", public_id)
         return True
 
-    try:
-        res = cloudinary.uploader.destroy(public_id)
-        result_status = res.get("result")
-        logger.info("Deleted Cloudinary image %s: %s", public_id, result_status)
-        return result_status in ("ok", "not found")
-    except Exception as exc:
-        logger.error("Failed to delete Cloudinary asset %s: %s", public_id, exc)
-        return False
+    rtypes = [resource_type] if resource_type in ("image", "raw", "video") else ["image", "raw"]
+    for rtype in rtypes:
+        try:
+            res = cloudinary.uploader.destroy(public_id, resource_type=rtype)
+            result_status = res.get("result")
+            if result_status == "ok":
+                logger.info("Deleted Cloudinary asset %s (%s): ok", public_id, rtype)
+                return True
+        except Exception as exc:
+            logger.warning("Failed deleting Cloudinary asset %s (%s): %s", public_id, rtype, exc)
+    return False

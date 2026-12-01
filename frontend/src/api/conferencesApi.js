@@ -157,7 +157,11 @@ export const conferencesApi = {
 
   importConferencesBulk: async (validRows, creatorName = 'Admin', creatorRole = 'admin') => {
     try {
-      const response = await apiClient.post('/conferences/import-bulk', { conferences: validRows });
+      const response = await apiClient.post(
+        '/conferences/import-bulk',
+        { conferences: validRows },
+        { timeout: 120000 }
+      );
       return response.data;
     } catch (err) {
       const msg = err.response?.data?.detail || err.message || 'Failed to import conferences';
