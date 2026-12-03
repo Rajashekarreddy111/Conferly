@@ -31,12 +31,7 @@ if (-not $env:VITE_MOBILE_BACKEND_URL) {
     if ($configuredBackendUrl -and ($configuredBackendUrl -notmatch 'localhost|127\.0\.0\.1')) {
         $env:VITE_MOBILE_BACKEND_URL = $configuredBackendUrl
     } else {
-        $lanIp = (Get-NetIPAddress -AddressFamily IPv4 |
-            Where-Object { $_.InterfaceAlias -notmatch 'Loopback|vEthernet' -and $_.IPAddress -notmatch '^169\.254\.' } |
-            Select-Object -First 1 -ExpandProperty IPAddress)
-        if ($lanIp) {
-            $env:VITE_MOBILE_BACKEND_URL = "http://${lanIp}:8000/api"
-        }
+        $env:VITE_MOBILE_BACKEND_URL = "https://conferly.onrender.com/api"
     }
 }
 

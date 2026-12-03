@@ -30,19 +30,20 @@ export const normalizeApiBaseUrl = (rawUrl) => {
 };
 
 const isLocalhostUrl = (url) => /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?(\/|$)/i.test(url);
+const DEFAULT_MOBILE_BACKEND_URL = 'https://conferly.onrender.com/api';
 
 export const getDefaultApiBaseUrl = () => {
   const envUrl = (import.meta.env.BACKEND_URL || 'http://localhost:8000/api').trim();
   const mobileEnvUrl = (import.meta.env.VITE_MOBILE_BACKEND_URL || '').trim();
 
   if (isNativeAndroidApp()) {
-    if (!isLocalhostUrl(envUrl)) {
-      return normalizeApiBaseUrl(envUrl);
-    }
     if (mobileEnvUrl) {
       return normalizeApiBaseUrl(mobileEnvUrl);
     }
-    return normalizeApiBaseUrl(envUrl);
+    if (!isLocalhostUrl(envUrl)) {
+      return normalizeApiBaseUrl(envUrl);
+    }
+    return DEFAULT_MOBILE_BACKEND_URL;
   }
 
   // If opened from another device (e.g., phone browser on LAN) while env still says localhost,
