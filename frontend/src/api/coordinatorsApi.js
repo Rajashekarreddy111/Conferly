@@ -1,10 +1,12 @@
-import apiClient from './apiClient';
+import apiClient, { cachedGet } from './apiClient';
 
 export const coordinatorsApi = {
   getCoordinators: async () => {
     try {
-      const response = await apiClient.get('/coordinators');
-      return response.data || [];
+      return await cachedGet('coordinators:list', async () => {
+        const response = await apiClient.get('/coordinators');
+        return response.data || [];
+      });
     } catch (err) {
       const msg = err.response?.data?.detail || err.message || 'Failed to fetch coordinators';
       throw new Error(msg);

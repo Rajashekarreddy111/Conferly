@@ -1,4 +1,4 @@
-import apiClient from './apiClient';
+import apiClient, { cachedGet } from './apiClient';
 import { normalizeDateInput } from '../utils/dateUtils';
 
 export const normalizeStr = (str) => String(str || '').trim().toLowerCase();
@@ -6,8 +6,10 @@ export const normalizeStr = (str) => String(str || '').trim().toLowerCase();
 export const conferencesApi = {
   getConferences: async (userRole = 'admin', userAssignedSections = []) => {
     try {
-      const response = await apiClient.get('/conferences');
-      let list = response.data || [];
+      let list = await cachedGet('conferences:list', async () => {
+        const response = await apiClient.get('/conferences');
+        return response.data || [];
+      });
       if ((userRole === 'coordinator' || userRole === 'mentor') && userAssignedSections && userAssignedSections.length > 0) {
         list = list.filter(
           (c) => c.scope === 'global' || (c.targetSections && c.targetSections.some((sec) => userAssignedSections.includes(sec)))

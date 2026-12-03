@@ -1,3 +1,4 @@
+import asyncio
 from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
@@ -119,7 +120,8 @@ async def login(req: LoginRequest):
     if not stored_hash:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid account configuration.")
         
-    if not verify_password(clean_pwd, stored_hash):
+    is_valid_pwd = await asyncio.to_thread(verify_password, clean_pwd, stored_hash)
+    if not is_valid_pwd:
         # Support default plaintext fallback if not hashed yet
         if clean_pwd != stored_hash:
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Incorrect password.")
@@ -428,10 +430,27 @@ async def change_email_once(
             detail="New email address must be different from your current email address."
         )
 
-    # Verify current password
-    stored_hash = current_user.get("passwordHash") or current_user.get("password_hash") or current_user.get("hashedPassword") or current_user.get("password")
-    if not stored_hash or not verify_password(req.currentPassword, stored_hash):
-        if req.currentPassword != stored_hash:
+    # Verify current password directly from DB (since get_current_user projects away hashes)
+    if role == "admin":
+        auth_doc = await db["users"].find_one(
+            {"role": "admin", "$or": [{"_id": current_user.get("_id")}, {"id": str(current_user.get("id") or current_user.get("_id"))}, {"email": current_email}]},
+            {"passwordHash": 1, "password_hash": 1, "hashedPassword": 1, "password": 1},
+        )
+    else:
+        auth_doc = await db["coordinators"].find_one(
+            {"$or": [{"_id": current_user.get("_id")}, {"id": str(current_user.get("id") or current_user.get("_id"))}, {"email": current_email}]},
+            {"passwordHash": 1, "password_hash": 1, "hashedPassword": 1, "password": 1},
+        )
+        if not auth_doc:
+            auth_doc = await db["users"].find_one(
+                {"role": {"$in": ["coordinator", "mentor"]}, "email": current_email},
+                {"passwordHash": 1, "password_hash": 1, "hashedPassword": 1, "password": 1},
+            )
+    doc_for_pwd = auth_doc or current_user
+    stored_hash = doc_for_pwd.get("passwordHash") or doc_for_pwd.get("password_hash") or doc_for_pwd.get("hashedPassword") or doc_for_pwd.get("password")
+    is_valid_pwd = bool(stored_hash) and await asyncio.to_thread(verify_password, req.currentPassword, stored_hash)
+    if not is_valid_pwd:
+        if not stored_hash or req.currentPassword != stored_hash:
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="Incorrect account password. Verification failed."

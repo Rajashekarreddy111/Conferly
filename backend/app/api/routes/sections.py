@@ -1,3 +1,4 @@
+import asyncio
 from fastapi import APIRouter, Depends, HTTPException, status, Query
 from typing import List, Optional
 from datetime import datetime, timezone
@@ -26,23 +27,34 @@ async def list_sections(
     if status_filter:
         query["status"] = status_filter
         
-    sections = await db["sections"].find(query).sort("sectionName", 1).to_list(200)
-    
+    sections, student_docs, coord_docs = await asyncio.gather(
+        db["sections"].find(query).sort("sectionName", 1).to_list(200),
+        db["students"].find({}, {"section": 1, "academicYear": 1, "_id": 0}).to_list(None),
+        db["coordinators"].find({}, {"assignedSections": 1, "_id": 0}).to_list(None),
+    )
+
+    student_counts = {}
+    for stu in student_docs:
+        key = (stu.get("section"), stu.get("academicYear"))
+        student_counts[key] = student_counts.get(key, 0) + 1
+
+    coord_counts = {}
+    for coord in coord_docs:
+        for sec_name in (coord.get("assignedSections") or []):
+            coord_counts[sec_name] = coord_counts.get(sec_name, 0) + 1
+
     result = []
     for s in sections:
         sec_name = s.get("sectionName")
         sec_year = s.get("academicYear")
-        stu_count = await db["students"].count_documents({"section": sec_name, "academicYear": sec_year})
-        coord_count = await db["coordinators"].count_documents({"assignedSections": sec_name})
-        
         result.append(
             SectionResponse(
                 id=str(s.get("id") or s.get("_id")),
                 academicYear=sec_year,
                 sectionName=sec_name,
                 status=s.get("status", "Active"),
-                studentCount=stu_count,
-                coordinatorCount=coord_count,
+                studentCount=student_counts.get((sec_name, sec_year), 0),
+                coordinatorCount=coord_counts.get(sec_name, 0),
                 createdAt=s.get("createdAt")
             )
         )

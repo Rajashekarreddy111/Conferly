@@ -12,9 +12,22 @@ import {
   AlertCircle,
   Eye,
   EyeOff,
+  Server,
+  Loader2,
+  CheckCircle2,
+  RotateCcw,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
+import { ApkDownloadButton } from '../../components/common/ApkDownloadButton';
+import { Modal } from '../../components/common/Modal';
+import {
+  getApiBaseUrl,
+  isNativeAndroidApp,
+  resetCustomApiBaseUrl,
+  setCustomApiBaseUrl,
+  testBackendConnection,
+} from '../../api/apiClient';
 
 export const LoginPage = () => {
   const [role, setRole] = useState('student'); // 'student' | 'coordinator' | 'admin'
@@ -23,6 +36,11 @@ export const LoginPage = () => {
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const [serverModalOpen, setServerModalOpen] = useState(false);
+  const [serverUrlInput, setServerUrlInput] = useState(() => getApiBaseUrl());
+  const [testingServer, setTestingServer] = useState(false);
+  const [serverError, setServerError] = useState('');
+  const isNativeApp = isNativeAndroidApp();
 
   const { login } = useAuth();
   const toast = useToast();
@@ -57,11 +75,53 @@ export const LoginPage = () => {
         navigate('/student/dashboard');
       }
     } catch (err) {
-      setError(err.message || 'Login failed. Please verify credentials.');
-      toast.error(err.message || 'Authentication error.');
+      const msg = err.message || 'Login failed. Please verify credentials.';
+      if (/network error|failed to fetch|timeout/i.test(msg)) {
+        setError(`Unable to reach server (${getApiBaseUrl()}). Check your Wi-Fi or Server URL.`);
+      } else {
+        setError(msg);
+      }
+      toast.error(msg || 'Authentication error.');
     } finally {
       setLoading(false);
     }
+  };
+
+  const handleOpenServerModal = () => {
+    setServerUrlInput(getApiBaseUrl());
+    setServerError('');
+    setServerModalOpen(true);
+  };
+
+  const handleSaveServerUrl = async (e) => {
+    e.preventDefault();
+    if (!serverUrlInput.trim()) {
+      setServerError('Please enter a valid backend server URL.');
+      return;
+    }
+    setTestingServer(true);
+    setServerError('');
+    try {
+      const testedUrl = await testBackendConnection(serverUrlInput);
+      const savedUrl = setCustomApiBaseUrl(testedUrl);
+      setServerUrlInput(savedUrl);
+      setServerModalOpen(false);
+      setError('');
+      toast.success(`Connected to ${savedUrl}`);
+    } catch {
+      setServerError(
+        'Could not reach /api/health at this URL. Ensure the backend server is running and reachable from this device.'
+      );
+    } finally {
+      setTestingServer(false);
+    }
+  };
+
+  const handleResetServerUrl = () => {
+    const defaultUrl = resetCustomApiBaseUrl();
+    setServerUrlInput(defaultUrl);
+    setServerError('');
+    toast.success(`Reset server URL to ${defaultUrl}`);
   };
 
   return (
@@ -131,7 +191,19 @@ export const LoginPage = () => {
         {error && (
           <div className="mb-4 p-3 rounded-xl bg-neonrose-950/60 border border-neonrose-500/50 flex items-start gap-2 text-neonrose-200 text-xs animate-shake">
             <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-neonrose-400" />
-            <span>{error}</span>
+            <div className="flex-1 space-y-1.5">
+              <span className="block">{error}</span>
+              {/unable to reach server|network error|timeout/i.test(error) && (
+                <button
+                  type="button"
+                  onClick={handleOpenServerModal}
+                  className="inline-flex items-center gap-1 text-[11px] font-semibold text-cerulean-300 hover:text-cerulean-200 underline"
+                >
+                  <Server className="w-3 h-3" />
+                  Configure Server URL
+                </button>
+              )}
+            </div>
           </div>
         )}
 
@@ -217,7 +289,101 @@ export const LoginPage = () => {
             )}
           </button>
         </form>
+
+        {isNativeApp && (
+          <div className="mt-4 pt-3 border-t border-jet-800 flex items-center justify-between text-[11px] text-slate-400">
+            <span className="truncate pr-2 font-mono">{getApiBaseUrl()}</span>
+            <button
+              type="button"
+              onClick={handleOpenServerModal}
+              className="shrink-0 inline-flex items-center gap-1 text-cerulean-400 hover:text-cerulean-300 font-semibold"
+            >
+              <Server className="w-3.5 h-3.5" />
+              Server URL
+            </button>
+          </div>
+        )}
       </div>
+
+      {/* Android APK Download Card on Website */}
+      <ApkDownloadButton variant="card" />
+
+      {/* Server Connection Modal for Mobile App */}
+      <Modal
+        isOpen={serverModalOpen}
+        onClose={() => !testingServer && setServerModalOpen(false)}
+        title="Backend Server Connection"
+        subtitle="Set the Conferly API URL this phone app connects to"
+        maxWidth="max-w-md"
+      >
+        <form onSubmit={handleSaveServerUrl} className="space-y-4">
+          {serverError && (
+            <div className="p-3 rounded-xl bg-neonrose-950/50 border border-neonrose-500/40 text-xs text-neonrose-200">
+              {serverError}
+            </div>
+          )}
+
+          <div>
+            <label className="block text-xs font-semibold text-slate-300 mb-1.5">
+              Server API URL
+            </label>
+            <input
+              type="text"
+              required
+              disabled={testingServer}
+              value={serverUrlInput}
+              onChange={(e) => {
+                setServerUrlInput(e.target.value);
+                setServerError('');
+              }}
+              placeholder="e.g. https://your-api.onrender.com/api or http://192.168.1.10:8000/api"
+              className="w-full px-3.5 py-2.5 bg-jet-800 border border-jet-600 rounded-xl text-xs sm:text-sm text-white font-mono placeholder-slate-500 focus:outline-none focus:border-cerulean-500"
+            />
+            <p className="text-[11px] text-slate-400 mt-1.5 leading-relaxed">
+              Use your hosted backend HTTPS URL, or your computer&apos;s Wi-Fi IP with port 8000 when on the same network.
+            </p>
+          </div>
+
+          <div className="flex items-center justify-between gap-2 pt-3 border-t border-jet-750">
+            <button
+              type="button"
+              disabled={testingServer}
+              onClick={handleResetServerUrl}
+              className="px-3 py-2 rounded-xl text-xs text-slate-300 bg-jet-800 hover:bg-jet-750 border border-jet-600 flex items-center gap-1.5 disabled:opacity-50"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              Default
+            </button>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                disabled={testingServer}
+                onClick={() => setServerModalOpen(false)}
+                className="px-4 py-2 rounded-xl text-xs sm:text-sm text-slate-300 bg-jet-800 hover:bg-jet-750 border border-jet-600 disabled:opacity-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={testingServer}
+                className="px-4 py-2 rounded-xl bg-cerulean-600 hover:bg-cerulean-500 text-white text-xs sm:text-sm font-semibold flex items-center gap-1.5 disabled:opacity-50"
+              >
+                {testingServer ? (
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    <span>Testing...</span>
+                  </>
+                ) : (
+                  <>
+                    <CheckCircle2 className="w-4 h-4" />
+                    <span>Test &amp; Save</span>
+                  </>
+                )}
+              </button>
+            </div>
+          </div>
+        </form>
+      </Modal>
     </div>
   );
 };

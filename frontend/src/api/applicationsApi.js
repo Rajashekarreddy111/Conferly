@@ -1,10 +1,12 @@
-import apiClient from './apiClient';
+import apiClient, { cachedGet } from './apiClient';
 
 export const applicationsApi = {
   getApplications: async () => {
     try {
-      const response = await apiClient.get('/applications');
-      return response.data || [];
+      return await cachedGet('applications:list', async () => {
+        const response = await apiClient.get('/applications');
+        return response.data || [];
+      });
     } catch (err) {
       const msg = err.response?.data?.detail || err.message || 'Failed to fetch applications';
       throw new Error(msg);
@@ -15,8 +17,10 @@ export const applicationsApi = {
     try {
       const target = studentId || rollNumber;
       if (!target) return [];
-      const response = await apiClient.get(`/students/${target}/applications`);
-      return response.data || [];
+      return await cachedGet(`applications:student:${target}`, async () => {
+        const response = await apiClient.get(`/students/${target}/applications`);
+        return response.data || [];
+      });
     } catch (err) {
       const msg = err.response?.data?.detail || err.message || 'Failed to fetch student applications';
       throw new Error(msg);

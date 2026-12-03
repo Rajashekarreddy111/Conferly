@@ -1,40 +1,47 @@
-import React from 'react';
+import React, { useEffect, lazy, Suspense } from 'react';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
+import { App as CapacitorApp } from '@capacitor/app';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { ToastProvider } from './context/ToastContext';
+import { isNativeAndroidApp } from './api/apiClient';
 
-// Auth Pages
+// Keep LoginPage eager for instant initial load
 import { LoginPage } from './pages/auth/LoginPage';
-import { ForgotPasswordPage } from './pages/auth/ForgotPasswordPage';
-import { ResetPasswordPage } from './pages/auth/ResetPasswordPage';
 
-// Admin Pages (7)
-import { AdminDashboard } from './pages/admin/AdminDashboard';
-import { ManageSections } from './pages/admin/ManageSections';
-import { ManageCoordinators } from './pages/admin/ManageCoordinators';
-import { ManageStudentsAdmin } from './pages/admin/ManageStudentsAdmin';
-import { ManageConferencesAdmin } from './pages/admin/ManageConferencesAdmin';
-import { ApplicationReports } from './pages/admin/ApplicationReports';
-import { AdminSettings } from './pages/admin/AdminSettings';
+const lazyPage = (importer, exportName) =>
+  lazy(() => importer().then((mod) => ({ default: mod[exportName] })));
 
-// Coordinator Pages (6)
-import { CoordinatorDashboard } from './pages/coordinator/CoordinatorDashboard';
-import { ManageStudentsCoord } from './pages/coordinator/ManageStudentsCoord';
-import { ManageConferencesCoord } from './pages/coordinator/ManageConferencesCoord';
-import { ConferenceTracking } from './pages/coordinator/ConferenceTracking';
-import { StudentTracking } from './pages/coordinator/StudentTracking';
-import { CoordinatorProfile } from './pages/coordinator/CoordinatorProfile';
+// Auth Secondary Pages
+const ForgotPasswordPage = lazyPage(() => import('./pages/auth/ForgotPasswordPage'), 'ForgotPasswordPage');
+const ResetPasswordPage = lazyPage(() => import('./pages/auth/ResetPasswordPage'), 'ResetPasswordPage');
 
-// Student Pages (5)
-import { StudentDashboard } from './pages/student/StudentDashboard';
-import { AllConferences } from './pages/student/AllConferences';
-import { MyApplications } from './pages/student/MyApplications';
-import { StudentProfile } from './pages/student/StudentProfile';
-import { BasePaperTitle } from './pages/student/BasePaperTitle';
+// Admin Pages
+const AdminDashboard = lazyPage(() => import('./pages/admin/AdminDashboard'), 'AdminDashboard');
+const ManageSections = lazyPage(() => import('./pages/admin/ManageSections'), 'ManageSections');
+const ManageCoordinators = lazyPage(() => import('./pages/admin/ManageCoordinators'), 'ManageCoordinators');
+const ManageStudentsAdmin = lazyPage(() => import('./pages/admin/ManageStudentsAdmin'), 'ManageStudentsAdmin');
+const ManageConferencesAdmin = lazyPage(() => import('./pages/admin/ManageConferencesAdmin'), 'ManageConferencesAdmin');
+const ApplicationReports = lazyPage(() => import('./pages/admin/ApplicationReports'), 'ApplicationReports');
+const AdminSettings = lazyPage(() => import('./pages/admin/AdminSettings'), 'AdminSettings');
+
+// Coordinator Pages
+const CoordinatorDashboard = lazyPage(() => import('./pages/coordinator/CoordinatorDashboard'), 'CoordinatorDashboard');
+const ManageStudentsCoord = lazyPage(() => import('./pages/coordinator/ManageStudentsCoord'), 'ManageStudentsCoord');
+const ManageConferencesCoord = lazyPage(() => import('./pages/coordinator/ManageConferencesCoord'), 'ManageConferencesCoord');
+const ConferenceTracking = lazyPage(() => import('./pages/coordinator/ConferenceTracking'), 'ConferenceTracking');
+const StudentTracking = lazyPage(() => import('./pages/coordinator/StudentTracking'), 'StudentTracking');
+const CoordinatorProfile = lazyPage(() => import('./pages/coordinator/CoordinatorProfile'), 'CoordinatorProfile');
+
+// Student Pages
+const StudentDashboard = lazyPage(() => import('./pages/student/StudentDashboard'), 'StudentDashboard');
+const AllConferences = lazyPage(() => import('./pages/student/AllConferences'), 'AllConferences');
+const MyApplications = lazyPage(() => import('./pages/student/MyApplications'), 'MyApplications');
+const StudentProfile = lazyPage(() => import('./pages/student/StudentProfile'), 'StudentProfile');
+const BasePaperTitle = lazyPage(() => import('./pages/student/BasePaperTitle'), 'BasePaperTitle');
 
 // Shared Paper Management Pages
-import { PaperTitleTracking } from './pages/coordinator/PaperTitleTracking';
-import { FindRelatedPapers } from './pages/coordinator/FindRelatedPapers';
+const PaperTitleTracking = lazyPage(() => import('./pages/coordinator/PaperTitleTracking'), 'PaperTitleTracking');
+const FindRelatedPapers = lazyPage(() => import('./pages/coordinator/FindRelatedPapers'), 'FindRelatedPapers');
 
 import { LoadingSpinner } from './components/common/LoadingSpinner';
 
@@ -90,11 +97,46 @@ const RootRedirect = () => {
 };
 
 function App() {
+  useEffect(() => {
+    if (!isNativeAndroidApp()) return;
+    let listenerHandle = null;
+    CapacitorApp.addListener('backButton', ({ canGoBack }) => {
+      const path = window.location.pathname;
+      const isRootRoute =
+        path === '/' ||
+        path === '/login' ||
+        path === '/student/dashboard' ||
+        path === '/coordinator/dashboard' ||
+        path === '/admin/dashboard';
+
+      if (canGoBack && !isRootRoute) {
+        window.history.back();
+      } else {
+        CapacitorApp.exitApp();
+      }
+    }).then((handle) => {
+      listenerHandle = handle;
+    });
+
+    return () => {
+      if (listenerHandle) {
+        listenerHandle.remove();
+      }
+    };
+  }, []);
+
   return (
     <AuthProvider>
       <ToastProvider>
         <BrowserRouter>
-          <Routes>
+          <Suspense
+            fallback={
+              <div className="min-h-screen bg-jet-950 flex items-center justify-center">
+                <LoadingSpinner text="Loading view..." />
+              </div>
+            }
+          >
+            <Routes>
             {/* Root */}
             <Route path="/" element={<RootRedirect />} />
 
@@ -288,6 +330,7 @@ function App() {
             {/* Fallback */}
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>
+          </Suspense>
         </BrowserRouter>
       </ToastProvider>
     </AuthProvider>

@@ -6,22 +6,31 @@ from app.database.connection import get_database
 security_bearer = HTTPBearer(auto_error=False)
 
 
+_AUTH_PROJECTION = {
+    "password": 0,
+    "password_hash": 0,
+    "passwordHash": 0,
+    "hashedPassword": 0,
+}
+
+
 async def _find_in_collection(collection, user_id: str, extra_filter: dict = None):
     from bson import ObjectId
-    or_clauses = [
-        {"_id": user_id},
-        {"id": user_id},
-        {"email": user_id},
-        {"username": user_id},
-        {"rollNumber": user_id},
-    ]
+
+    col_name = getattr(collection, "name", "")
+    or_clauses = [{"_id": user_id}, {"id": user_id}, {"email": user_id}]
+    if col_name == "students":
+        or_clauses.append({"rollNumber": user_id})
+    elif col_name == "users":
+        or_clauses.extend([{"username": user_id}, {"rollNumber": user_id}])
+
     if ObjectId.is_valid(user_id):
         or_clauses.insert(0, {"_id": ObjectId(user_id)})
 
     query = {"$or": or_clauses}
     if extra_filter:
         query = {"$and": [extra_filter, query]}
-    return await collection.find_one(query)
+    return await collection.find_one(query, _AUTH_PROJECTION)
 
 
 async def get_current_user(credentials: HTTPAuthorizationCredentials = Depends(security_bearer)) -> dict:
@@ -108,7 +117,10 @@ async def get_current_user(credentials: HTTPAuthorizationCredentials = Depends(s
 
     # Server-Side Section Deactivation Enforcement for Students
     if user.get("role") == "student" and user.get("section"):
-        section_doc = await db["sections"].find_one({"sectionName": user["section"]})
+        section_doc = await db["sections"].find_one(
+            {"sectionName": user["section"]},
+            {"status": 1, "_id": 0},
+        )
         if section_doc and section_doc.get("status") == "Inactive":
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,

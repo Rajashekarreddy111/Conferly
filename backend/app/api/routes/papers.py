@@ -358,16 +358,38 @@ async def get_paper_tracking(
         admin_sections = current_user.get("assignedSections")
         allowed_sections = admin_sections if (admin_sections and len(admin_sections) > 0) else None
 
+    student_proj = {
+        "_id": 1,
+        "id": 1,
+        "rollNumber": 1,
+        "name": 1,
+        "studentName": 1,
+        "section": 1,
+        "academicYear": 1,
+        "paperId": 1,
+        "paperTitle": 1,
+        "paperPdfUrl": 1,
+        "paperPdfFileName": 1,
+        "paperSubmittedAt": 1,
+    }
     base_query = {}
     if allowed_sections is not None:
         base_query["section"] = {"$in": allowed_sections}
 
-    all_scoped_students = await db["students"].find(base_query, {"section": 1, "academicYear": 1}).to_list(5000)
+    has_sec_filter = bool(section and section.strip() and section != "all")
+    has_year_filter = bool(academicYear and academicYear.strip() and academicYear != "all")
+
+    if not has_sec_filter and not has_year_filter:
+        students_in_filter = await db["students"].find(base_query, student_proj).to_list(5000)
+        all_scoped_students = students_in_filter
+    else:
+        all_scoped_students = await db["students"].find(base_query, {"section": 1, "academicYear": 1, "_id": 0}).to_list(5000)
+
     avail_sections = sorted(list(set(s.get("section") for s in all_scoped_students if s.get("section"))))
     avail_years = sorted(list(set(s.get("academicYear") for s in all_scoped_students if s.get("academicYear"))), reverse=True)
 
     filtered_query = dict(base_query)
-    if section and section.strip() and section != "all":
+    if has_sec_filter:
         sec_clean = section.strip()
         if allowed_sections is not None and sec_clean not in allowed_sections:
             return PaperTrackingResponse(
@@ -382,10 +404,11 @@ async def get_paper_tracking(
             )
         filtered_query["section"] = sec_clean
 
-    if academicYear and academicYear.strip() and academicYear != "all":
+    if has_year_filter:
         filtered_query["academicYear"] = academicYear.strip()
 
-    students_in_filter = await db["students"].find(filtered_query).to_list(10000)
+    if has_sec_filter or has_year_filter:
+        students_in_filter = await db["students"].find(filtered_query, student_proj).to_list(10000)
     total_students = len(students_in_filter)
 
     rolls = [s.get("rollNumber") for s in students_in_filter if s.get("rollNumber")]

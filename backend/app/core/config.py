@@ -50,6 +50,14 @@ class Settings:
                 origins.extend([item.strip() for item in raw.split(",") if item.strip()])
         if self.FRONTEND_URL and self.FRONTEND_URL not in origins:
             origins.append(self.FRONTEND_URL)
+        for mobile_origin in [
+            "http://localhost",
+            "https://localhost",
+            "capacitor://localhost",
+            "ionic://localhost",
+        ]:
+            if mobile_origin not in origins:
+                origins.append(mobile_origin)
         return origins if origins else [self.FRONTEND_URL]
     
     # Timezone

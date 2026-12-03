@@ -1,47 +1,50 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
 import { authApi } from '../api/authApi';
+import { clearApiCache } from '../api/apiClient';
 
 const AuthContext = createContext(null);
 
 export const AuthProvider = ({ children }) => {
-  const [user, setUser] = useState(null);
-  const [token, setToken] = useState(null);
-  const [loading, setLoading] = useState(true);
+  const [user, setUser] = useState(() => {
+    try {
+      const storedUser = localStorage.getItem('conf_auth_user');
+      return storedUser ? JSON.parse(storedUser) : null;
+    } catch {
+      return null;
+    }
+  });
+  const [token, setToken] = useState(() => localStorage.getItem('conf_auth_token'));
+  const [loading, setLoading] = useState(false);
 
   useEffect(() => {
     let isMounted = true;
-    const initAuth = async () => {
+    const validateSessionInBackground = async () => {
+      const storedToken = localStorage.getItem('conf_auth_token');
+      if (!storedToken) return;
       try {
-        const storedToken = localStorage.getItem('conf_auth_token');
-        const storedUser = localStorage.getItem('conf_auth_user');
-        if (storedToken && storedUser) {
-          setToken(storedToken);
-          setUser(JSON.parse(storedUser));
-          try {
-            const freshUser = await authApi.getMe();
-            if (isMounted && freshUser) {
-              setUser(freshUser);
-              localStorage.setItem('conf_auth_user', JSON.stringify(freshUser));
-            }
-          } catch {
-            // Keep existing local session unless explicitly logged out
-          }
+        const freshUser = await authApi.getMe();
+        if (isMounted && freshUser) {
+          setUser(freshUser);
+          localStorage.setItem('conf_auth_user', JSON.stringify(freshUser));
         }
       } catch (err) {
-        console.error('Failed to parse stored authentication:', err);
-        localStorage.removeItem('conf_auth_token');
-        localStorage.removeItem('conf_auth_user');
-      } finally {
-        if (isMounted) setLoading(false);
+        if (isMounted && (err?.response?.status === 401 || err?.response?.status === 403)) {
+          clearApiCache();
+          setUser(null);
+          setToken(null);
+          localStorage.removeItem('conf_auth_token');
+          localStorage.removeItem('conf_auth_user');
+        }
       }
     };
-    initAuth();
+    validateSessionInBackground();
     return () => {
       isMounted = false;
     };
   }, []);
 
   const login = async ({ identifier, password, role }) => {
+    clearApiCache();
     const data = await authApi.login({ identifier, password, role });
     setUser(data.user);
     setToken(data.token);
@@ -51,6 +54,7 @@ export const AuthProvider = ({ children }) => {
   };
 
   const logout = () => {
+    clearApiCache();
     setUser(null);
     setToken(null);
     localStorage.removeItem('conf_auth_token');

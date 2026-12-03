@@ -1,10 +1,12 @@
-import apiClient from './apiClient';
+import apiClient, { cachedGet } from './apiClient';
 
 export const studentsApi = {
   getStudents: async (userRole = 'admin', userAssignedSections = []) => {
     try {
-      const response = await apiClient.get('/students');
-      let students = response.data || [];
+      let students = await cachedGet('students:list', async () => {
+        const response = await apiClient.get('/students');
+        return response.data || [];
+      });
       if ((userRole === 'coordinator' || userRole === 'mentor') && userAssignedSections && userAssignedSections.length > 0) {
         students = students.filter((s) => userAssignedSections.includes(s.section));
       }

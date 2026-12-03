@@ -70,7 +70,15 @@ async def list_students(
     if status_filter:
         query["status"] = status_filter
 
-    students = await db["students"].find(query).sort("rollNumber", 1).to_list(1000)
+    students = await db["students"].find(
+        query,
+        {
+            "password": 0,
+            "password_hash": 0,
+            "passwordHash": 0,
+            "hashedPassword": 0,
+        },
+    ).sort("rollNumber", 1).to_list(1000)
     result = []
     for s in students:
         result.append(

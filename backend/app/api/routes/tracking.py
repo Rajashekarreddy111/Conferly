@@ -1,3 +1,4 @@
+import asyncio
 from typing import Optional
 import re
 from bson import ObjectId
@@ -48,10 +49,21 @@ async def get_student_tracking(
         "status": student_doc.get("status", "Active"),
     }
 
-    # Fetch eligible conferences
-    conf_cursor = db.conferences.find()
+    # Fetch eligible conferences and student applications concurrently
+    raw_confs, raw_apps = await asyncio.gather(
+        db.conferences.find().to_list(None),
+        db.applications.find(
+            {
+                "$or": [
+                    {"rollNumber": student_data["rollNumber"]},
+                    {"studentId": student_data["id"]}
+                ]
+            }
+        ).to_list(None),
+    )
+
     eligible_confs = []
-    async for c in conf_cursor:
+    for c in raw_confs:
         c_obj = format_conf_doc(c)
         is_global = c_obj["scope"] == "global"
         in_section = student_data["section"] in (c_obj.get("targetSections") or [])
@@ -59,16 +71,7 @@ async def get_student_tracking(
         if is_global or in_section or in_students:
             eligible_confs.append(c_obj)
 
-    # Fetch all applications for this student
-    app_cursor = db.applications.find({
-        "$or": [
-            {"rollNumber": student_data["rollNumber"]},
-            {"studentId": student_data["id"]}
-        ]
-    })
-    apps_by_conf = {}
-    async for a in app_cursor:
-        apps_by_conf[str(a.get("conferenceId"))] = a
+    apps_by_conf = {str(a.get("conferenceId")): a for a in raw_apps}
 
     conferences_list = []
     for c in eligible_confs:

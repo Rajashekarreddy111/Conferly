@@ -1,3 +1,4 @@
+import asyncio
 import re
 from typing import List, Optional
 from bson import ObjectId
@@ -707,31 +708,38 @@ async def get_conference_tracking(
     conf = format_conf_doc(conf_doc)
     is_conf_expired = is_past_deadline(conf["deadline"]) or conf["status"] == "Expired"
 
-    # Eligible active students
+    # Eligible active students & conference applications fetched in parallel with tight projections
     student_query = {"status": "Active"}
     if conf["scope"] == "targeted" and conf.get("targetSections"):
         student_query["section"] = {"$in": conf["targetSections"]}
 
-    eligible_cursor = db.students.find(student_query)
-    eligible_students = []
-    async for s in eligible_cursor:
-        eligible_students.append(
-            {
-                "id": str(s.get("_id") or s.get("id")),
-                "name": s.get("name", ""),
-                "rollNumber": s.get("rollNumber", ""),
-                "phoneNumber": s.get("phoneNumber", ""),
-                "email": s.get("email", ""),
-                "section": s.get("section", ""),
-                "academicYear": s.get("academicYear", ""),
-            }
-        )
+    raw_students, raw_apps = await asyncio.gather(
+        db.students.find(
+            student_query,
+            {"_id": 1, "id": 1, "name": 1, "studentName": 1, "rollNumber": 1, "phoneNumber": 1, "email": 1, "section": 1, "academicYear": 1},
+        ).to_list(None),
+        db.applications.find(
+            {"conferenceId": conf["id"]},
+            {"rollNumber": 1, "studentId": 1, "appliedAt": 1, "screenshotProof": 1, "proofFileName": 1, "cloudinaryPublicId": 1, "_id": 0},
+        ).to_list(None),
+    )
 
-    # Fetch applications for this conference
-    app_cursor = db.applications.find({"conferenceId": conf["id"]})
+    eligible_students = [
+        {
+            "id": str(s.get("_id") or s.get("id")),
+            "name": s.get("name") or s.get("studentName") or "",
+            "rollNumber": s.get("rollNumber", ""),
+            "phoneNumber": s.get("phoneNumber", ""),
+            "email": s.get("email", ""),
+            "section": s.get("section", ""),
+            "academicYear": s.get("academicYear", ""),
+        }
+        for s in raw_students
+    ]
+
     apps_by_roll = {}
     apps_by_id = {}
-    async for a in app_cursor:
+    for a in raw_apps:
         app_item = {
             "appliedAt": a.get("appliedAt"),
             "screenshotProof": a.get("screenshotProof"),

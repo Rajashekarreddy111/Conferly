@@ -1,7 +1,22 @@
 {
+  "headers": [
+    {
+      "source": "/conferly.apk",
+      "headers": [
+        {
+          "key": "Content-Type",
+          "value": "application/vnd.android.package-archive"
+        },
+        {
+          "key": "Content-Disposition",
+          "value": "attachment; filename=\"Conferly.apk\""
+        }
+      ]
+    }
+  ],
   "rewrites": [
     {
-      "source": "/(.*)",
+      "source": "/((?!conferly\\.apk).*)",
       "destination": "/index.html"
     }
   ]

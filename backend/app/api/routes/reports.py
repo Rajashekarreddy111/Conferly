@@ -1,3 +1,4 @@
+import asyncio
 from typing import List
 from fastapi import APIRouter, Depends
 from app.database.connection import get_database
@@ -10,58 +11,87 @@ router = APIRouter(prefix="/reports", tags=["Reports"])
 def is_student_eligible(student: dict, conf: dict) -> bool:
     if conf.get("scope") == "global":
         return True
-    target_sections = conf.get("targetSections") or []
-    if student.get("section") in target_sections:
+    target_sections = conf.get("_targetSectionsSet")
+    if target_sections is not None:
+        if student.get("section") in target_sections:
+            return True
+    elif student.get("section") in (conf.get("targetSections") or []):
         return True
-    target_students = conf.get("targetStudents") or []
-    if student.get("rollNumber") in target_students or student.get("id") in target_students:
-        return True
-    return False
+    target_students = conf.get("_targetStudentsSet")
+    if target_students is not None:
+        return student.get("rollNumber") in target_students or student.get("id") in target_students
+    raw_students = conf.get("targetStudents") or []
+    return student.get("rollNumber") in raw_students or student.get("id") in raw_students
 
 @router.get("/admin")
 async def get_admin_reports(current_user: dict = Depends(require_coordinator_or_admin)):
     db = get_database()
 
-    # 1. Fetch active entities
-    student_cursor = db.students.find({"status": "Active"})
-    students = []
-    async for s in student_cursor:
-        students.append({
+    # Fetch all 5 collections concurrently with strict field projections (1 parallel round-trip)
+    raw_students, raw_coords, raw_secs, raw_confs, raw_apps = await asyncio.gather(
+        db.students.find(
+            {"status": "Active"},
+            {"_id": 1, "id": 1, "name": 1, "studentName": 1, "rollNumber": 1, "section": 1, "academicYear": 1},
+        ).to_list(None),
+        db.coordinators.find(
+            {"status": "Active"},
+            {"_id": 1, "id": 1, "name": 1, "email": 1, "assignedSections": 1},
+        ).to_list(None),
+        db.sections.find(
+            {"status": "Active"},
+            {"_id": 1, "id": 1, "sectionName": 1, "academicYear": 1},
+        ).to_list(None),
+        db.conferences.find(
+            {},
+            {"_id": 1, "id": 1, "fullName": 1, "shortName": 1, "deadline": 1, "status": 1, "scope": 1, "targetSections": 1, "targetStudents": 1},
+        ).to_list(None),
+        db.applications.find(
+            {"status": "Applied"},
+            {"conferenceId": 1, "rollNumber": 1, "studentId": 1, "_id": 0},
+        ).to_list(None),
+    )
+
+    students = [
+        {
             "id": str(s.get("_id") or s.get("id")),
-            "name": s.get("name", ""),
+            "name": s.get("name") or s.get("studentName") or "",
             "rollNumber": s.get("rollNumber", ""),
             "section": s.get("section", ""),
             "academicYear": s.get("academicYear", ""),
-        })
+        }
+        for s in raw_students
+    ]
 
-    coord_cursor = db.coordinators.find({"status": "Active"})
-    coordinators = []
-    async for c in coord_cursor:
-        coordinators.append({
+    coordinators = [
+        {
             "id": str(c.get("_id") or c.get("id")),
             "name": c.get("name", ""),
             "email": c.get("email", ""),
-            "assignedSections": c.get("assignedSections", [])
-        })
+            "assignedSections": c.get("assignedSections", []),
+        }
+        for c in raw_coords
+    ]
 
-    sec_cursor = db.sections.find({"status": "Active"})
-    sections = []
-    async for sec in sec_cursor:
-        sections.append({
+    sections = [
+        {
             "id": str(sec.get("_id") or sec.get("id")),
             "sectionName": sec.get("sectionName", ""),
             "academicYear": sec.get("academicYear", ""),
-        })
+        }
+        for sec in raw_secs
+    ]
 
-    conf_cursor = db.conferences.find()
     conferences = []
-    async for conf in conf_cursor:
-        conferences.append(format_conf_doc(conf))
+    for raw_c in raw_confs:
+        conf = format_conf_doc(raw_c)
+        conf["_isExpired"] = is_past_deadline(conf["deadline"]) or conf["status"] == "Expired"
+        conf["_targetSectionsSet"] = set(conf.get("targetSections") or [])
+        conf["_targetStudentsSet"] = set(conf.get("targetStudents") or [])
+        conferences.append(conf)
 
-    app_cursor = db.applications.find({"status": "Applied"})
     # Map applications by (conferenceId, rollNumber) and (conferenceId, studentId)
     applied_keys = set()
-    async for a in app_cursor:
+    for a in raw_apps:
         conf_id = str(a.get("conferenceId", ""))
         roll = a.get("rollNumber", "")
         s_id = str(a.get("studentId", ""))
@@ -74,10 +104,36 @@ async def get_admin_reports(current_user: dict = Depends(require_coordinator_or_
         c_id = conf["id"]
         return (c_id, student["rollNumber"]) in applied_keys or (c_id, student["id"]) in applied_keys
 
+    # Pre-index students by section and pre-compute conference-student aggregates in a single pass
+    students_by_section = {}
+    section_stats = {}
+    global_eligible = 0
+    global_applied = 0
+    global_pending = 0
+
+    for s in students:
+        sec_name = s["section"]
+        students_by_section.setdefault(sec_name, []).append(s)
+        sec_bucket = section_stats.setdefault(sec_name, [0, 0, 0, 0])  # [eligible, applied, pending, expired_not_applied]
+        for conf in conferences:
+            if is_student_eligible(s, conf):
+                is_expired = conf["_isExpired"]
+                applied = has_applied(s, conf)
+                sec_bucket[0] += 1
+                global_eligible += 1
+                if applied:
+                    sec_bucket[1] += 1
+                    global_applied += 1
+                elif is_expired:
+                    sec_bucket[3] += 1
+                else:
+                    sec_bucket[2] += 1
+                    global_pending += 1
+
     # --- 1. Conference-Wise Report ---
     conference_wise = []
     for idx, conf in enumerate(conferences):
-        is_expired = is_past_deadline(conf["deadline"]) or conf["status"] == "Expired"
+        is_expired = conf["_isExpired"]
         eligible_students = [s for s in students if is_student_eligible(s, conf)]
         total_eligible = len(eligible_students)
 
@@ -112,32 +168,15 @@ async def get_admin_reports(current_user: dict = Depends(require_coordinator_or_
     # --- 2. Section-Wise Report ---
     section_wise = []
     for idx, sec in enumerate(sections):
-        section_students = [s for s in students if s["section"] == sec["sectionName"]]
-        enrollment = len(section_students)
-
-        total_eligible_submissions = 0
-        applied_submissions = 0
-        pending_submissions = 0
-        expired_not_applied_submissions = 0
-
-        for s in section_students:
-            for conf in conferences:
-                if is_student_eligible(s, conf):
-                    total_eligible_submissions += 1
-                    is_expired = is_past_deadline(conf["deadline"]) or conf["status"] == "Expired"
-                    if has_applied(s, conf):
-                        applied_submissions += 1
-                    elif is_expired:
-                        expired_not_applied_submissions += 1
-                    else:
-                        pending_submissions += 1
-
+        sec_name = sec["sectionName"]
+        enrollment = len(students_by_section.get(sec_name, []))
+        total_eligible_submissions, applied_submissions, pending_submissions, expired_not_applied_submissions = section_stats.get(sec_name, [0, 0, 0, 0])
         rate = f"{(applied_submissions / total_eligible_submissions * 100):.1f}%" if total_eligible_submissions > 0 else "0%"
 
         section_wise.append({
             "id": sec["id"],
             "sno": idx + 1,
-            "sectionName": sec["sectionName"],
+            "sectionName": sec_name,
             "academicYear": sec["academicYear"],
             "studentEnrollment": enrollment,
             "totalEligibleSubmissions": total_eligible_submissions,
@@ -151,25 +190,19 @@ async def get_admin_reports(current_user: dict = Depends(require_coordinator_or_
     coordinator_wise = []
     for idx, coord in enumerate(coordinators):
         assigned_secs = coord.get("assignedSections") or []
-        coord_students = [s for s in students if s["section"] in assigned_secs]
-        strength = len(coord_students)
-
+        strength = 0
         total_eligible_submissions = 0
         applied_submissions = 0
         pending_submissions = 0
         expired_not_applied_submissions = 0
 
-        for s in coord_students:
-            for conf in conferences:
-                if is_student_eligible(s, conf):
-                    total_eligible_submissions += 1
-                    is_expired = is_past_deadline(conf["deadline"]) or conf["status"] == "Expired"
-                    if has_applied(s, conf):
-                        applied_submissions += 1
-                    elif is_expired:
-                        expired_not_applied_submissions += 1
-                    else:
-                        pending_submissions += 1
+        for sec_name in set(assigned_secs):
+            strength += len(students_by_section.get(sec_name, []))
+            sec_tot, sec_app, sec_pen, sec_exp = section_stats.get(sec_name, [0, 0, 0, 0])
+            total_eligible_submissions += sec_tot
+            applied_submissions += sec_app
+            pending_submissions += sec_pen
+            expired_not_applied_submissions += sec_exp
 
         rate = f"{(applied_submissions / total_eligible_submissions * 100):.1f}%" if total_eligible_submissions > 0 else "0%"
 
@@ -186,21 +219,6 @@ async def get_admin_reports(current_user: dict = Depends(require_coordinator_or_
             "expiredNotAppliedSubmissions": expired_not_applied_submissions,
             "participationRate": rate,
         })
-
-    # --- Global Summary Totals ---
-    global_eligible = 0
-    global_applied = 0
-    global_pending = 0
-
-    for s in students:
-        for conf in conferences:
-            if is_student_eligible(s, conf):
-                global_eligible += 1
-                is_expired = is_past_deadline(conf["deadline"]) or conf["status"] == "Expired"
-                if has_applied(s, conf):
-                    global_applied += 1
-                elif not is_expired:
-                    global_pending += 1
 
     overall_rate = round((global_applied / global_eligible) * 100) if global_eligible > 0 else 0
 

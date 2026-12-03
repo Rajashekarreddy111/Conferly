@@ -11,6 +11,7 @@ async def init_indexes():
     try:
         # Users Collection
         await db["users"].create_indexes([
+            IndexModel([("id", ASCENDING)], sparse=True),
             IndexModel([("email", ASCENDING)], unique=True, sparse=True),
             IndexModel([("username", ASCENDING)], unique=True, sparse=True),
             IndexModel([("rollNumber", ASCENDING)], unique=True, sparse=True),
@@ -20,12 +21,14 @@ async def init_indexes():
         
         # Academic Years
         await db["academic_years"].create_indexes([
+            IndexModel([("id", ASCENDING)], sparse=True),
             IndexModel([("year", ASCENDING)], unique=True),
             IndexModel([("status", ASCENDING)]),
         ])
         
         # Class Sections
         await db["sections"].create_indexes([
+            IndexModel([("id", ASCENDING)], sparse=True),
             IndexModel([("academicYear", ASCENDING), ("sectionName", ASCENDING)], unique=True),
             IndexModel([("sectionName", ASCENDING)]),
             IndexModel([("status", ASCENDING)]),
@@ -33,6 +36,7 @@ async def init_indexes():
         
         # Coordinators
         await db["coordinators"].create_indexes([
+            IndexModel([("id", ASCENDING)], sparse=True),
             IndexModel([("email", ASCENDING)], unique=True),
             IndexModel([("assignedSections", ASCENDING)]),
             IndexModel([("status", ASCENDING)]),
@@ -40,15 +44,18 @@ async def init_indexes():
         
         # Students
         await db["students"].create_indexes([
+            IndexModel([("id", ASCENDING)], sparse=True),
             IndexModel([("rollNumber", ASCENDING)], unique=True),
             IndexModel([("email", ASCENDING)], unique=True),
             IndexModel([("section", ASCENDING)]),
             IndexModel([("academicYear", ASCENDING)]),
+            IndexModel([("section", ASCENDING), ("academicYear", ASCENDING)]),
             IndexModel([("status", ASCENDING)]),
         ])
         
         # Conferences
         await db["conferences"].create_indexes([
+            IndexModel([("id", ASCENDING)], sparse=True),
             IndexModel([("fullName", ASCENDING), ("shortName", ASCENDING)], unique=True),
             IndexModel([("deadline", ASCENDING)]),
             IndexModel([("status", ASCENDING)]),
@@ -59,6 +66,7 @@ async def init_indexes():
         # Applications (Unique student-conference pair)
         await db["applications"].create_indexes([
             IndexModel([("conferenceId", ASCENDING), ("rollNumber", ASCENDING)], unique=True),
+            IndexModel([("conferenceId", ASCENDING), ("status", ASCENDING)]),
             IndexModel([("conferenceId", ASCENDING)]),
             IndexModel([("studentId", ASCENDING)]),
             IndexModel([("status", ASCENDING)]),

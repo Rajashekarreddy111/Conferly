@@ -47,7 +47,15 @@ async def _hash_passwords_concurrently(passwords: List[str]) -> List[str]:
 @router.get("", response_model=List[CoordinatorResponse])
 async def list_coordinators(current_user: dict = Depends(get_current_user)):
     db = get_database()
-    coords = await db["coordinators"].find({}).sort("name", 1).to_list(500)
+    coords = await db["coordinators"].find(
+        {},
+        {
+            "password": 0,
+            "password_hash": 0,
+            "passwordHash": 0,
+            "hashedPassword": 0,
+        },
+    ).sort("name", 1).to_list(500)
     result = []
     for c in coords:
         result.append(

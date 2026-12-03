@@ -1,4 +1,4 @@
-import apiClient from './apiClient';
+import apiClient, { cachedGet } from './apiClient';
 
 export const papersApi = {
   /**
@@ -6,8 +6,10 @@ export const papersApi = {
    */
   getMyPaper: async () => {
     try {
-      const response = await apiClient.get('/papers/my-paper');
-      return response.data;
+      return await cachedGet('papers:myPaper', async () => {
+        const response = await apiClient.get('/papers/my-paper');
+        return response.data;
+      });
     } catch (err) {
       const msg = err.response?.data?.detail || err.message || 'Failed to fetch base paper title';
       throw new Error(msg);

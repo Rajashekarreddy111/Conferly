@@ -41,6 +41,10 @@ async def connect_to_mongo():
     try:
         client_kwargs = {
             "serverSelectionTimeoutMS": 10000,
+            "connectTimeoutMS": 10000,
+            "maxPoolSize": 50,
+            "minPoolSize": 5,
+            "retryWrites": True,
             "uuidRepresentation": "standard"
         }
         if CA_FILE and ("mongodb+srv" in uri or "ssl=true" in uri.lower()):

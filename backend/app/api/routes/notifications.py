@@ -1,3 +1,4 @@
+import asyncio
 from typing import List
 from fastapi import APIRouter, Depends
 from app.database.connection import get_database
@@ -14,45 +15,64 @@ async def get_deadline_notifications(
     db = get_database()
     role = (current_user.get("role") or "").lower()
 
-    # Active conferences
-    cursor = db.conferences.find({"status": {"$ne": "Archived"}})
-    conferences = []
-    async for c in cursor:
-        conf = format_conf_doc(c)
-        if conf["status"] == "Active" and is_approaching_deadline(conf["deadline"]):
-            conferences.append(conf)
-
-    alerts = []
+    conf_projection = {
+        "shortName": 1,
+        "fullName": 1,
+        "deadline": 1,
+        "status": 1,
+        "scope": 1,
+        "targetSections": 1,
+        "targetStudents": 1,
+        "applicationLink": 1,
+        "id": 1,
+    }
 
     if role in ("coordinator", "mentor"):
         coord_sections = current_user.get("assignedSections") or []
+        raw_confs, eligible_students = await asyncio.gather(
+            db.conferences.find({"status": {"$ne": "Archived"}}, conf_projection).to_list(None),
+            db.students.find(
+                {"status": "Active", "section": {"$in": coord_sections}},
+                {"rollNumber": 1, "_id": 1, "id": 1},
+            ).to_list(None) if coord_sections else asyncio.sleep(0, result=[]),
+        )
+
+        conferences = []
+        for c in raw_confs:
+            conf = format_conf_doc(c)
+            if conf["status"] == "Active" and is_approaching_deadline(conf["deadline"]):
+                is_relevant = (conf["scope"] == "global") or any(
+                    sec in coord_sections for sec in (conf.get("targetSections") or [])
+                )
+                if is_relevant:
+                    conferences.append(conf)
+
+        if not conferences:
+            return []
+
+        conf_ids = [conf["id"] for conf in conferences]
+        app_docs = await db.applications.find(
+            {"conferenceId": {"$in": conf_ids}, "status": "Applied"},
+            {"conferenceId": 1, "rollNumber": 1, "studentId": 1, "_id": 0},
+        ).to_list(None)
+
+        applied_by_conf = {}
+        for a in app_docs:
+            cid = str(a.get("conferenceId", ""))
+            bucket = applied_by_conf.setdefault(cid, set())
+            if a.get("rollNumber"):
+                bucket.add(a["rollNumber"])
+            if a.get("studentId"):
+                bucket.add(str(a["studentId"]))
+
+        alerts = []
         for conf in conferences:
-            # Check relevance
-            is_relevant = (conf["scope"] == "global") or any(sec in coord_sections for sec in (conf.get("targetSections") or []))
-            if not is_relevant:
-                continue
-
-            # Eligible students in coordinator's sections
-            eligible_cursor = db.students.find({
-                "status": "Active",
-                "section": {"$in": coord_sections}
-            })
-            eligible_students = []
-            async for s in eligible_cursor:
-                eligible_students.append(s)
-
-            # Check applications
-            app_cursor = db.applications.find({"conferenceId": conf["id"], "status": "Applied"})
-            applied_ids = set()
-            async for a in app_cursor:
-                if a.get("rollNumber"):
-                    applied_ids.add(a["rollNumber"])
-                if a.get("studentId"):
-                    applied_ids.add(str(a["studentId"]))
-
-            unapplied_count = sum(1 for s in eligible_students if s.get("rollNumber") not in applied_ids and str(s.get("_id")) not in applied_ids)
+            applied_ids = applied_by_conf.get(conf["id"], set())
+            unapplied_count = sum(
+                1 for s in eligible_students
+                if s.get("rollNumber") not in applied_ids and str(s.get("_id") or s.get("id")) not in applied_ids
+            )
             remaining = get_time_remaining(conf["deadline"])
-
             alerts.append({
                 "id": f"alert-{conf['id']}",
                 "conferenceId": conf["id"],
@@ -64,26 +84,35 @@ async def get_deadline_notifications(
                 "unappliedCount": unapplied_count,
                 "message": f"{conf['shortName']} deadline closes in {remaining['text']}! {unapplied_count} student(s) still pending."
             })
+        return alerts
 
     elif role == "student":
         roll = current_user.get("rollNumber")
         s_id = str(current_user.get("_id") or current_user.get("id"))
         sec = current_user.get("section")
 
-        # Exclude conferences already applied to
-        app_cursor = db.applications.find({
-            "$or": [{"rollNumber": roll}, {"studentId": s_id}],
-            "status": "Applied"
-        })
-        applied_conf_ids = set()
-        async for a in app_cursor:
-            applied_conf_ids.add(str(a.get("conferenceId")))
+        raw_confs, app_docs = await asyncio.gather(
+            db.conferences.find({"status": {"$ne": "Archived"}}, conf_projection).to_list(None),
+            db.applications.find(
+                {"$or": [{"rollNumber": roll}, {"studentId": s_id}], "status": "Applied"},
+                {"conferenceId": 1, "_id": 0},
+            ).to_list(None),
+        )
 
-        for conf in conferences:
+        applied_conf_ids = {str(a.get("conferenceId")) for a in app_docs}
+        alerts = []
+        for c in raw_confs:
+            conf = format_conf_doc(c)
+            if conf["status"] != "Active" or not is_approaching_deadline(conf["deadline"]):
+                continue
             if conf["id"] in applied_conf_ids:
                 continue
 
-            is_eligible = (conf["scope"] == "global") or (sec and sec in (conf.get("targetSections") or [])) or (roll and roll in (conf.get("targetStudents") or []))
+            is_eligible = (
+                (conf["scope"] == "global")
+                or (sec and sec in (conf.get("targetSections") or []))
+                or (roll and roll in (conf.get("targetStudents") or []))
+            )
             if is_eligible:
                 remaining = get_time_remaining(conf["deadline"])
                 alerts.append({
@@ -96,19 +125,22 @@ async def get_deadline_notifications(
                     "applicationLink": conf.get("applicationLink"),
                     "message": f"URGENT: {conf['shortName']} application closes in {remaining['text']}! Please apply and upload proof."
                 })
+        return alerts
 
     else:
-        # Admin: see all approaching deadlines
-        for conf in conferences:
-            remaining = get_time_remaining(conf["deadline"])
-            alerts.append({
-                "id": f"alert-{conf['id']}",
-                "conferenceId": conf["id"],
-                "conferenceName": conf["shortName"],
-                "fullName": conf["fullName"],
-                "deadline": conf["deadline"],
-                "remainingTime": remaining["text"],
-                "message": f'Conference "{conf["shortName"]}" deadline is in {remaining["text"]}.'
-            })
-
-    return alerts
+        raw_confs = await db.conferences.find({"status": {"$ne": "Archived"}}, conf_projection).to_list(None)
+        alerts = []
+        for c in raw_confs:
+            conf = format_conf_doc(c)
+            if conf["status"] == "Active" and is_approaching_deadline(conf["deadline"]):
+                remaining = get_time_remaining(conf["deadline"])
+                alerts.append({
+                    "id": f"alert-{conf['id']}",
+                    "conferenceId": conf["id"],
+                    "conferenceName": conf["shortName"],
+                    "fullName": conf["fullName"],
+                    "deadline": conf["deadline"],
+                    "remainingTime": remaining["text"],
+                    "message": f'Conference "{conf["shortName"]}" deadline is in {remaining["text"]}.'
+                })
+        return alerts

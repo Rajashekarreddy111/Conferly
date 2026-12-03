@@ -1,3 +1,4 @@
+import asyncio
 from fastapi import APIRouter, Depends, HTTPException, status
 from typing import List
 from datetime import datetime, timezone
@@ -15,20 +16,32 @@ router = APIRouter(prefix="/academic-years", tags=["Academic Years"])
 @router.get("", response_model=List[AcademicYearResponse])
 async def list_academic_years(current_user: dict = Depends(get_current_user)):
     db = get_database()
-    years = await db["academic_years"].find({}).sort("year", -1).to_list(100)
-    
+    years, section_docs, student_docs = await asyncio.gather(
+        db["academic_years"].find({}).sort("year", -1).to_list(100),
+        db["sections"].find({}, {"academicYear": 1, "_id": 0}).to_list(None),
+        db["students"].find({}, {"academicYear": 1, "_id": 0}).to_list(None),
+    )
+
+    sec_counts = {}
+    for sec in section_docs:
+        yr = sec.get("academicYear")
+        sec_counts[yr] = sec_counts.get(yr, 0) + 1
+
+    stu_counts = {}
+    for stu in student_docs:
+        yr = stu.get("academicYear")
+        stu_counts[yr] = stu_counts.get(yr, 0) + 1
+
     result = []
     for y in years:
         year_name = y.get("year")
-        sec_count = await db["sections"].count_documents({"academicYear": year_name})
-        stu_count = await db["students"].count_documents({"academicYear": year_name})
         result.append(
             AcademicYearResponse(
                 id=str(y.get("id") or y.get("_id") or f"ay-{year_name}"),
                 year=year_name,
                 status=y.get("status", "Active"),
-                totalSections=sec_count,
-                totalStudents=stu_count
+                totalSections=sec_counts.get(year_name, 0),
+                totalStudents=stu_counts.get(year_name, 0)
             )
         )
     return result

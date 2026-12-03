@@ -1,10 +1,12 @@
-import apiClient from './apiClient';
+import apiClient, { cachedGet } from './apiClient';
 
 export const sectionsApi = {
   getSections: async () => {
     try {
-      const response = await apiClient.get('/sections');
-      return response.data || [];
+      return await cachedGet('sections:list', async () => {
+        const response = await apiClient.get('/sections');
+        return response.data || [];
+      });
     } catch (err) {
       const msg = err.response?.data?.detail || err.message || 'Failed to fetch sections';
       throw new Error(msg);
@@ -97,8 +99,10 @@ export const sectionsApi = {
   // ACADEMIC YEARS
   getAcademicYears: async () => {
     try {
-      const response = await apiClient.get('/academic-years');
-      return response.data || [];
+      return await cachedGet('academicYears:list', async () => {
+        const response = await apiClient.get('/academic-years');
+        return response.data || [];
+      });
     } catch (err) {
       const msg = err.response?.data?.detail || err.message || 'Failed to fetch academic years';
       throw new Error(msg);

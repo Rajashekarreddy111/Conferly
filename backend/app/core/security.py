@@ -7,7 +7,7 @@ from app.core.config import settings
 def hash_password(password: str) -> str:
     """Hashes a password securely using bcrypt with 72-byte safe truncation."""
     pwd_bytes = password.encode('utf-8')[:72]
-    salt = bcrypt.gensalt(rounds=12)
+    salt = bcrypt.gensalt(rounds=10)
     return bcrypt.hashpw(pwd_bytes, salt).decode('utf-8')
 
 get_password_hash = hash_password

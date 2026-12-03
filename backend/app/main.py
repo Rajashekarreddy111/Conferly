@@ -1,8 +1,11 @@
 import logging
 import os
+from pathlib import Path
 from contextlib import asynccontextmanager
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
+from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from app.core.config import settings
@@ -58,16 +61,23 @@ app = FastAPI(
     lifespan=lifespan
 )
 
-# CORS middleware using origins strictly configured from .env
+# CORS middleware using origins from .env plus mobile Capacitor WebView & dev LAN origins
 origins = settings.FRONTEND_ORIGINS
+dev_origin_regex = (
+    r"^https?://(localhost|127\.0\.0\.1|10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+|172\.(1[6-9]|2\d|3[0-1])\.\d+\.\d+)(:\d+)?$"
+    if settings.APP_ENV.lower() != "production"
+    else None
+)
 
 app.add_middleware(
     CORSMiddleware,
     allow_origins=origins,
+    allow_origin_regex=dev_origin_regex,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
+app.add_middleware(GZipMiddleware, minimum_size=500)
 
 # Uploads directory
 UPLOAD_DIR = os.path.join(os.getcwd(), "uploads")
@@ -107,3 +117,41 @@ def root():
 @app.api_route("/api/health", methods=["GET", "HEAD"])
 def health_check():
     return {"status": "healthy", "service": "Conferly"}
+
+
+def _resolve_apk_path() -> Path | None:
+    backend_dir = Path(__file__).resolve().parent.parent
+    candidates = [
+        backend_dir / "static" / "conferly.apk",
+        backend_dir.parent / "frontend" / "public" / "conferly.apk",
+        backend_dir.parent / "frontend" / "dist" / "conferly.apk",
+    ]
+    for path in candidates:
+        if path.exists() and path.is_file():
+            return path
+    return None
+
+
+@app.get("/api/app/info")
+@app.get("/app/info")
+def get_mobile_app_info():
+    apk_path = _resolve_apk_path()
+    return {
+        "available": apk_path is not None,
+        "filename": "Conferly.apk",
+        "sizeBytes": apk_path.stat().st_size if apk_path else 0,
+        "downloadPath": "/api/app/download-apk",
+    }
+
+
+@app.get("/api/app/download-apk")
+@app.get("/app/download-apk")
+def download_android_apk():
+    apk_path = _resolve_apk_path()
+    if not apk_path:
+        raise HTTPException(status_code=404, detail="Android APK package has not been built yet.")
+    return FileResponse(
+        path=str(apk_path),
+        media_type="application/vnd.android.package-archive",
+        filename="Conferly.apk",
+    )
