@@ -24,6 +24,7 @@ from app.api.routes.reports import router as reports_router
 from app.api.routes.notifications import router as notifications_router
 from app.api.routes.upload import router as upload_router
 from app.api.routes.papers import router as papers_router
+from app.api.routes.teams import router as teams_router
 
 # Setup logger
 logging.basicConfig(level=logging.INFO)
@@ -98,6 +99,7 @@ all_routers = [
     notifications_router,
     upload_router,
     papers_router,
+    teams_router,
 ]
 
 for r in all_routers:

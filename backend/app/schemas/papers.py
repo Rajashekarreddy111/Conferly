@@ -1,5 +1,5 @@
 from pydantic import BaseModel, Field
-from typing import Optional, List, Dict
+from typing import Optional, List, Dict, Any
 from datetime import datetime
 
 class BasePaperSubmit(BaseModel):
@@ -17,6 +17,11 @@ class BasePaperResponse(BaseModel):
     studentName: str
     section: str
     academicYear: str
+    teamId: Optional[str] = None
+    teamName: Optional[str] = None
+    memberRolls: List[str] = []
+    uploadedByRoll: Optional[str] = None
+    uploadedByName: Optional[str] = None
     pdfUrl: Optional[str] = None
     pdfFileName: Optional[str] = None
     pdfPublicId: Optional[str] = None
@@ -26,6 +31,8 @@ class BasePaperResponse(BaseModel):
 class MyPaperResponse(BaseModel):
     hasPaper: bool
     paper: Optional[BasePaperResponse] = None
+    team: Optional[Dict[str, Any]] = None
+    tracking: Optional[Dict[str, Any]] = None
 
 class PaperTrackingStudentItem(BaseModel):
     id: str
@@ -33,11 +40,49 @@ class PaperTrackingStudentItem(BaseModel):
     name: str
     section: str
     academicYear: str
+    teamId: Optional[str] = None
+    teamName: Optional[str] = None
+    memberRolls: List[str] = []
     status: str  # "Selected" | "Not Selected"
     paperId: Optional[str] = None
     paperTitle: Optional[str] = None
     pdfUrl: Optional[str] = None
     pdfFileName: Optional[str] = None
+    conferenceName: Optional[str] = None
+    submissionStatus: Optional[str] = None
+    reviewStatus: Optional[str] = None
+    approvalStatus: Optional[str] = None
+    publicationStatus: Optional[str] = None
+    coordinatorRemarks: Optional[str] = None
+    adminRemarks: Optional[str] = None
+    submittedAt: Optional[str] = None
+
+class PaperTrackingTeamItem(BaseModel):
+    id: str
+    teamId: str
+    serialNumber: Optional[str] = None
+    teamName: str
+    memberRolls: List[str] = []
+    memberNames: List[str] = []
+    section: str = ""
+    sections: List[str] = []
+    academicYear: str = ""
+    status: str  # "Selected" | "Not Selected"
+    paperId: Optional[str] = None
+    paperTitle: Optional[str] = None
+    pdfUrl: Optional[str] = None
+    pdfFileName: Optional[str] = None
+    selectedConferenceId: Optional[str] = None
+    conferenceName: Optional[str] = None
+    submissionStatus: str = "Not Started"
+    reviewStatus: str = "Pending"
+    approvalStatus: str = "Pending"
+    publicationStatus: str = "Not Published"
+    paymentDetails: Optional[Dict[str, Any]] = None
+    coordinatorRemarks: Optional[str] = ""
+    adminRemarks: Optional[str] = ""
+    uploadedDocuments: List[Dict[str, Any]] = []
+    history: List[Dict[str, Any]] = []
     submittedAt: Optional[str] = None
 
 class PaperTrackingSummary(BaseModel):
@@ -45,9 +90,16 @@ class PaperTrackingSummary(BaseModel):
     selectedCount: int
     notSelectedCount: int
 
+class PaperTrackingTeamSummary(BaseModel):
+    totalTeams: int = 0
+    selectedTeamsCount: int = 0
+    notSelectedTeamsCount: int = 0
+
 class PaperTrackingResponse(BaseModel):
     summary: PaperTrackingSummary
     students: List[PaperTrackingStudentItem]
+    teams: List[PaperTrackingTeamItem] = []
+    teamSummary: Optional[PaperTrackingTeamSummary] = None
     availableSections: List[str]
     availableAcademicYears: List[str]
     total: int
@@ -64,6 +116,9 @@ class RelatedPaperResult(BaseModel):
     paperTitle: str
     rollNumber: str
     studentName: str
+    teamId: Optional[str] = None
+    teamName: Optional[str] = None
+    memberRolls: List[str] = []
     section: str
     academicYear: str
     pdfUrl: Optional[str] = None

@@ -5,6 +5,7 @@ from app.database.connection import get_database
 from app.core.dependencies import get_current_user
 from app.core.date_utils import is_approaching_deadline, get_time_remaining
 from app.api.routes.conferences import format_conf_doc
+from app.services.team_service import resolve_student_team, resolve_student_teams_bulk, normalize_roll
 
 router = APIRouter(prefix="/notifications", tags=["Notifications"])
 
@@ -51,27 +52,41 @@ async def get_deadline_notifications(
             return []
 
         conf_ids = [conf["id"] for conf in conferences]
-        app_docs = await db.applications.find(
-            {"conferenceId": {"$in": conf_ids}, "status": "Applied"},
-            {"conferenceId": 1, "rollNumber": 1, "studentId": 1, "_id": 0},
-        ).to_list(None)
+        rolls = [normalize_roll(s.get("rollNumber")) for s in eligible_students if s.get("rollNumber")]
+        app_docs, roll_to_team = await asyncio.gather(
+            db.applications.find(
+                {"conferenceId": {"$in": conf_ids}, "status": "Applied"},
+                {"conferenceId": 1, "rollNumber": 1, "studentId": 1, "teamId": 1, "_id": 0},
+            ).to_list(None),
+            resolve_student_teams_bulk(db, rolls) if rolls else asyncio.sleep(0, result={}),
+        )
 
         applied_by_conf = {}
         for a in app_docs:
             cid = str(a.get("conferenceId", ""))
             bucket = applied_by_conf.setdefault(cid, set())
             if a.get("rollNumber"):
-                bucket.add(a["rollNumber"])
+                bucket.add(normalize_roll(a["rollNumber"]))
             if a.get("studentId"):
                 bucket.add(str(a["studentId"]))
+            if a.get("teamId"):
+                bucket.add(a["teamId"])
 
         alerts = []
         for conf in conferences:
             applied_ids = applied_by_conf.get(conf["id"], set())
-            unapplied_count = sum(
-                1 for s in eligible_students
-                if s.get("rollNumber") not in applied_ids and str(s.get("_id") or s.get("id")) not in applied_ids
-            )
+            unapplied_count = 0
+            for s in eligible_students:
+                r = normalize_roll(s.get("rollNumber"))
+                team_doc = roll_to_team.get(r)
+                tid = team_doc["teamId"] if team_doc else None
+                if (
+                    r in applied_ids
+                    or str(s.get("_id") or s.get("id")) in applied_ids
+                    or (tid and tid in applied_ids)
+                ):
+                    continue
+                unapplied_count += 1
             remaining = get_time_remaining(conf["deadline"])
             alerts.append({
                 "id": f"alert-{conf['id']}",
@@ -87,14 +102,22 @@ async def get_deadline_notifications(
         return alerts
 
     elif role == "student":
-        roll = current_user.get("rollNumber")
+        roll = normalize_roll(current_user.get("rollNumber") or "")
         s_id = str(current_user.get("_id") or current_user.get("id"))
         sec = current_user.get("section")
+        team = await resolve_student_team(db, roll, s_id)
+        member_rolls = [normalize_roll(r) for r in (team.get("memberRolls") or []) if normalize_roll(r)] if team else ([roll] if roll else [])
+
+        app_filter = (
+            {"$or": [{"teamId": team["teamId"]}, {"rollNumber": {"$in": member_rolls}}, {"studentId": s_id}], "status": "Applied"}
+            if team else
+            {"$or": [{"rollNumber": roll}, {"studentId": s_id}], "status": "Applied"}
+        )
 
         raw_confs, app_docs = await asyncio.gather(
             db.conferences.find({"status": {"$ne": "Archived"}}, conf_projection).to_list(None),
             db.applications.find(
-                {"$or": [{"rollNumber": roll}, {"studentId": s_id}], "status": "Applied"},
+                app_filter,
                 {"conferenceId": 1, "_id": 0},
             ).to_list(None),
         )

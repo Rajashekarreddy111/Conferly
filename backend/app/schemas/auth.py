@@ -13,6 +13,10 @@ class UserResponse(BaseModel):
     assignedSections: Optional[List[str]] = None
     status: str = "Active"
     emailChangedOnce: bool = False
+    teamId: Optional[str] = None
+    teamName: Optional[str] = None
+    teamSerialNumber: Optional[str] = None
+    teamMemberRolls: Optional[List[str]] = None
 
 class LoginRequest(BaseModel):
     identifier: str

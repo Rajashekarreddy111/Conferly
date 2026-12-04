@@ -5,6 +5,7 @@ from app.database.connection import get_database
 from app.core.dependencies import require_coordinator_or_admin
 from app.core.date_utils import is_past_deadline
 from app.api.routes.conferences import format_conf_doc
+from app.services.team_service import normalize_roll
 
 router = APIRouter(prefix="/reports", tags=["Reports"])
 
@@ -27,11 +28,11 @@ def is_student_eligible(student: dict, conf: dict) -> bool:
 async def get_admin_reports(current_user: dict = Depends(require_coordinator_or_admin)):
     db = get_database()
 
-    # Fetch all 5 collections concurrently with strict field projections (1 parallel round-trip)
-    raw_students, raw_coords, raw_secs, raw_confs, raw_apps = await asyncio.gather(
+    # Fetch all collections concurrently with strict field projections (1 parallel round-trip)
+    raw_students, raw_coords, raw_secs, raw_confs, raw_apps, raw_team_members, raw_teams, raw_papers = await asyncio.gather(
         db.students.find(
             {"status": "Active"},
-            {"_id": 1, "id": 1, "name": 1, "studentName": 1, "rollNumber": 1, "section": 1, "academicYear": 1},
+            {"_id": 1, "id": 1, "name": 1, "studentName": 1, "rollNumber": 1, "section": 1, "academicYear": 1, "teamId": 1},
         ).to_list(None),
         db.coordinators.find(
             {"status": "Active"},
@@ -47,17 +48,23 @@ async def get_admin_reports(current_user: dict = Depends(require_coordinator_or_
         ).to_list(None),
         db.applications.find(
             {"status": "Applied"},
-            {"conferenceId": 1, "rollNumber": 1, "studentId": 1, "_id": 0},
+            {"conferenceId": 1, "rollNumber": 1, "studentId": 1, "teamId": 1, "_id": 0},
         ).to_list(None),
+        db.team_members.find({}, {"rollNumber": 1, "teamId": 1, "_id": 0}).to_list(None),
+        db.teams.find({}, {"teamId": 1, "teamName": 1, "_id": 0}).to_list(None),
+        db.base_papers.find({}, {"teamId": 1, "rollNumber": 1, "_id": 0}).to_list(None),
     )
+
+    roll_to_team_id = {normalize_roll(tm.get("rollNumber")): tm.get("teamId") for tm in raw_team_members if tm.get("rollNumber")}
 
     students = [
         {
             "id": str(s.get("_id") or s.get("id")),
             "name": s.get("name") or s.get("studentName") or "",
-            "rollNumber": s.get("rollNumber", ""),
+            "rollNumber": normalize_roll(s.get("rollNumber", "")),
             "section": s.get("section", ""),
             "academicYear": s.get("academicYear", ""),
+            "teamId": roll_to_team_id.get(normalize_roll(s.get("rollNumber", ""))) or s.get("teamId"),
         }
         for s in raw_students
     ]
@@ -89,19 +96,24 @@ async def get_admin_reports(current_user: dict = Depends(require_coordinator_or_
         conf["_targetStudentsSet"] = set(conf.get("targetStudents") or [])
         conferences.append(conf)
 
-    # Map applications by (conferenceId, rollNumber) and (conferenceId, studentId)
+    # Map applications by (conferenceId, rollNumber), (conferenceId, studentId), and (conferenceId, teamId)
     applied_keys = set()
     for a in raw_apps:
         conf_id = str(a.get("conferenceId", ""))
-        roll = a.get("rollNumber", "")
+        roll = normalize_roll(a.get("rollNumber", ""))
         s_id = str(a.get("studentId", ""))
+        t_id = a.get("teamId") or (roll_to_team_id.get(roll) if roll else None)
         if roll:
             applied_keys.add((conf_id, roll))
         if s_id:
             applied_keys.add((conf_id, s_id))
+        if t_id:
+            applied_keys.add((conf_id, t_id))
 
     def has_applied(student: dict, conf: dict) -> bool:
         c_id = conf["id"]
+        if student.get("teamId") and (c_id, student["teamId"]) in applied_keys:
+            return True
         return (c_id, student["rollNumber"]) in applied_keys or (c_id, student["id"]) in applied_keys
 
     # Pre-index students by section and pre-compute conference-student aggregates in a single pass
@@ -221,6 +233,7 @@ async def get_admin_reports(current_user: dict = Depends(require_coordinator_or_
         })
 
     overall_rate = round((global_applied / global_eligible) * 100) if global_eligible > 0 else 0
+    paper_team_ids = {p.get("teamId") for p in raw_papers if p.get("teamId")}
 
     return {
         "summary": {
@@ -228,6 +241,8 @@ async def get_admin_reports(current_user: dict = Depends(require_coordinator_or_
             "totalCoordinators": len(coordinators),
             "totalSections": len(sections),
             "totalConferences": len(conferences),
+            "totalTeams": len(raw_teams),
+            "teamsWithBasePaper": len(paper_team_ids),
             "totalApplied": global_applied,
             "totalNotApplied": global_pending,
             "overallParticipationRate": overall_rate,

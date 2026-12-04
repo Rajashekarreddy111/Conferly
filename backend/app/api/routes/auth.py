@@ -22,6 +22,7 @@ from app.schemas.auth import (
 )
 from app.schemas.common import MessageResponse
 from app.services.otp_service import request_otp, verify_otp, consume_reset_token
+from app.services.team_service import resolve_student_team
 
 router = APIRouter(prefix="/auth", tags=["Authentication"])
 optional_bearer = HTTPBearer(auto_error=False)
@@ -160,6 +161,10 @@ async def login(req: LoginRequest):
         }
     )
 
+    team_info = None
+    if role == "student":
+        team_info = await resolve_student_team(db, user.get("rollNumber"), user_id)
+
     user_resp = UserResponse(
         id=user_id,
         name=display_name,
@@ -171,7 +176,11 @@ async def login(req: LoginRequest):
         academicYear=user.get("academicYear"),
         assignedSections=user.get("assignedSections", []),
         status=user.get("status", "Active"),
-        emailChangedOnce=bool(user.get("emailChangedOnce", False))
+        emailChangedOnce=bool(user.get("emailChangedOnce", False)),
+        teamId=team_info.get("teamId") if team_info else user.get("teamId"),
+        teamName=team_info.get("teamName") if team_info else user.get("teamName"),
+        teamSerialNumber=str(team_info.get("serialNumber")) if team_info and team_info.get("serialNumber") is not None else user.get("teamSerialNumber"),
+        teamMemberRolls=team_info.get("memberRolls") if team_info else None,
     )
 
     return LoginResponse(
@@ -183,11 +192,17 @@ async def login(req: LoginRequest):
 
 @router.get("/me", response_model=UserResponse)
 async def get_my_profile(current_user: dict = Depends(get_current_user)):
+    db = get_database()
     user_id = str(current_user.get("id") or current_user.get("_id"))
     role = (current_user.get("role") or "").lower()
     if role == "mentor":
         role = "coordinator"
     display_name = (current_user.get("name") or current_user.get("studentName") or "").strip() or current_user.get("rollNumber") or "User"
+
+    team_info = None
+    if role == "student":
+        team_info = await resolve_student_team(db, current_user.get("rollNumber"), user_id)
+
     return UserResponse(
         id=user_id,
         name=display_name,
@@ -199,7 +214,11 @@ async def get_my_profile(current_user: dict = Depends(get_current_user)):
         academicYear=current_user.get("academicYear"),
         assignedSections=current_user.get("assignedSections", []),
         status=current_user.get("status", "Active"),
-        emailChangedOnce=bool(current_user.get("emailChangedOnce", False))
+        emailChangedOnce=bool(current_user.get("emailChangedOnce", False)),
+        teamId=team_info.get("teamId") if team_info else current_user.get("teamId"),
+        teamName=team_info.get("teamName") if team_info else current_user.get("teamName"),
+        teamSerialNumber=str(team_info.get("serialNumber")) if team_info and team_info.get("serialNumber") is not None else current_user.get("teamSerialNumber"),
+        teamMemberRolls=team_info.get("memberRolls") if team_info else None,
     )
 
 # =========================================================================

@@ -1,3 +1,4 @@
+import asyncio
 import re
 import uuid
 import logging
@@ -10,12 +11,21 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from app.database.connection import get_database
 from app.core.dependencies import get_current_user, require_coordinator_or_admin
 from app.services.cloudinary_service import delete_image_from_cloudinary
+from app.services.team_service import (
+    resolve_student_team,
+    resolve_student_teams_bulk,
+    sync_team_tracking_snapshot,
+    format_tracking_doc,
+    normalize_roll,
+)
 from app.schemas.papers import (
     BasePaperSubmit,
     BasePaperResponse,
     MyPaperResponse,
     PaperTrackingStudentItem,
+    PaperTrackingTeamItem,
     PaperTrackingSummary,
+    PaperTrackingTeamSummary,
     PaperTrackingResponse,
     FindRelatedPapersRequest,
     RelatedPaperResult,
@@ -86,7 +96,7 @@ async def get_student_record(user: dict, db) -> dict:
 
 @router.get("/my-paper", response_model=MyPaperResponse)
 async def get_my_paper(current_user: dict = Depends(get_current_user)):
-    """Retrieves the base paper title and PDF for the currently authenticated student."""
+    """Retrieves the shared team (or individual) base paper title, PDF, and tracking status."""
     role = (current_user.get("role") or "").lower()
     if role != "student":
         raise HTTPException(
@@ -96,11 +106,30 @@ async def get_my_paper(current_user: dict = Depends(get_current_user)):
 
     db = get_database()
     student = await get_student_record(current_user, db)
-    roll = student["rollNumber"]
+    roll = normalize_roll(student["rollNumber"])
+    team = await resolve_student_team(db, roll, student["id"])
 
-    paper = await db["base_papers"].find_one({"rollNumber": roll})
+    if team:
+        team_id = team["teamId"]
+        member_rolls = [normalize_roll(r) for r in (team.get("memberRolls") or []) if normalize_roll(r)]
+        paper, tracking = await asyncio.gather(
+            db["base_papers"].find_one({"$or": [{"teamId": team_id}, {"rollNumber": {"$in": member_rolls}}]}),
+            db["team_paper_tracking"].find_one({"teamId": team_id}),
+        )
+        team_meta = {
+            "teamId": team_id,
+            "teamName": team.get("teamName", ""),
+            "serialNumber": str(team.get("serialNumber") or ""),
+            "memberRolls": member_rolls,
+        }
+        tracking_meta = format_tracking_doc(tracking)
+    else:
+        paper = await db["base_papers"].find_one({"rollNumber": roll})
+        team_meta = None
+        tracking_meta = None
+
     if not paper:
-        return MyPaperResponse(hasPaper=False, paper=None)
+        return MyPaperResponse(hasPaper=False, paper=None, team=team_meta, tracking=tracking_meta)
 
     return MyPaperResponse(
         hasPaper=True,
@@ -108,24 +137,31 @@ async def get_my_paper(current_user: dict = Depends(get_current_user)):
             id=str(paper.get("_id") or paper.get("id") or paper.get("paperId")),
             paperId=paper.get("paperId", ""),
             title=paper.get("title", ""),
-            rollNumber=paper.get("rollNumber", ""),
+            rollNumber=paper.get("rollNumber", roll),
             studentName=paper.get("studentName") or student["name"],
             section=paper.get("section", ""),
             academicYear=paper.get("academicYear", ""),
+            teamId=paper.get("teamId") or (team_meta["teamId"] if team_meta else None),
+            teamName=paper.get("teamName") or (team_meta["teamName"] if team_meta else None),
+            memberRolls=paper.get("memberRolls") or (team_meta["memberRolls"] if team_meta else []),
+            uploadedByRoll=paper.get("uploadedByRoll") or paper.get("rollNumber"),
+            uploadedByName=paper.get("uploadedByName") or paper.get("studentName"),
             pdfUrl=paper.get("pdfUrl"),
             pdfFileName=paper.get("pdfFileName"),
             pdfPublicId=paper.get("pdfPublicId"),
             createdAt=paper.get("createdAt"),
             updatedAt=paper.get("updatedAt")
-        )
+        ),
+        team=team_meta,
+        tracking=tracking_meta,
     )
 
 
 @router.post("/my-paper", status_code=status.HTTP_201_CREATED)
 async def submit_my_paper(req: BasePaperSubmit, current_user: dict = Depends(get_current_user)):
     """
-    Submits or updates a student's base paper title and mandatory PDF document.
-    Enforces normalized case-insensitive duplicate check across all other students.
+    Submits or updates a team's (or unmapped student's) base paper title and mandatory PDF document.
+    Prevents duplicate titles across other teams/students while allowing teammates to share & update the same submission.
     """
     role = (current_user.get("role") or "").lower()
     if role != "student":
@@ -136,7 +172,7 @@ async def submit_my_paper(req: BasePaperSubmit, current_user: dict = Depends(get
 
     db = get_database()
     student = await get_student_record(current_user, db)
-    roll = student["rollNumber"]
+    roll = normalize_roll(student["rollNumber"])
     if not roll:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -156,13 +192,26 @@ async def submit_my_paper(req: BasePaperSubmit, current_user: dict = Depends(get
         )
 
     norm_title = normalize_title(clean_title)
+    team = await resolve_student_team(db, roll, student["id"])
+    team_id = team["teamId"] if team else None
+    team_name = team.get("teamName") if team else None
+    member_rolls = [normalize_roll(r) for r in (team.get("memberRolls") or []) if normalize_roll(r)] if team else [roll]
 
-    # 1. Pre-check if title is taken by another student
-    existing_other = await db["base_papers"].find_one({
-        "normalizedTitle": norm_title,
-        "rollNumber": {"$ne": roll}
-    })
+    # 1. Pre-check if title is taken by another team or outside student
+    dup_filter: Dict = {"normalizedTitle": norm_title}
+    if team_id:
+        dup_filter["teamId"] = {"$ne": team_id}
+        dup_filter["rollNumber"] = {"$nin": member_rolls}
+    else:
+        dup_filter["rollNumber"] = {"$ne": roll}
+
+    existing_other = await db["base_papers"].find_one(dup_filter)
     if existing_other:
+        if existing_other.get("teamName"):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f"This paper title is already taken by Team '{existing_other['teamName']}'.",
+            )
         owner_name = existing_other.get("studentName") or "another student"
         owner_roll = existing_other.get("rollNumber") or "N/A"
         raise HTTPException(
@@ -171,7 +220,12 @@ async def submit_my_paper(req: BasePaperSubmit, current_user: dict = Depends(get
         )
 
     now = datetime.now(timezone.utc)
-    existing_my_paper = await db["base_papers"].find_one({"rollNumber": roll})
+    if team_id:
+        existing_my_paper = await db["base_papers"].find_one(
+            {"$or": [{"teamId": team_id}, {"rollNumber": {"$in": member_rolls}}]}
+        )
+    else:
+        existing_my_paper = await db["base_papers"].find_one({"rollNumber": roll})
 
     # Determine PDF fields; PDF is mandatory
     new_pdf_url = (req.pdfUrl or "").strip() if req.pdfUrl else None
@@ -198,7 +252,6 @@ async def submit_my_paper(req: BasePaperSubmit, current_user: dict = Depends(get
 
     try:
         if existing_my_paper:
-            # If PDF was replaced with a new Cloudinary asset, clean up old Cloudinary PDF
             old_pub_id = existing_my_paper.get("pdfPublicId")
             old_res_type = existing_my_paper.get("pdfResourceType")
             if new_pdf_public_id and old_pub_id and old_pub_id != new_pdf_public_id:
@@ -208,25 +261,31 @@ async def submit_my_paper(req: BasePaperSubmit, current_user: dict = Depends(get
                     logger.warning("Failed deleting replaced base paper PDF %s: %s", old_pub_id, exc)
 
             paper_id = existing_my_paper.get("paperId")
-            await db["base_papers"].update_one(
-                {"rollNumber": roll},
-                {
-                    "$set": {
-                        "title": clean_title,
-                        "normalizedTitle": norm_title,
-                        "studentName": student["name"],
-                        "section": student["section"],
-                        "academicYear": student["academicYear"],
-                        "pdfUrl": final_pdf_url,
-                        "pdfFileName": final_pdf_name,
-                        "pdfPublicId": final_pdf_public_id,
-                        "pdfResourceType": final_pdf_res_type,
-                        "updatedAt": now
-                    }
-                }
-            )
-            await db["students"].update_one(
-                {"rollNumber": roll},
+            update_fields = {
+                "title": clean_title,
+                "normalizedTitle": norm_title,
+                "pdfUrl": final_pdf_url,
+                "pdfFileName": final_pdf_name,
+                "pdfPublicId": final_pdf_public_id,
+                "pdfResourceType": final_pdf_res_type,
+                "uploadedByRoll": roll,
+                "uploadedByName": student["name"],
+                "updatedAt": now,
+            }
+            if team_id:
+                update_fields["teamId"] = team_id
+                update_fields["teamName"] = team_name
+                update_fields["memberRolls"] = member_rolls
+            else:
+                update_fields["studentName"] = student["name"]
+                update_fields["section"] = student["section"]
+                update_fields["academicYear"] = student["academicYear"]
+
+            await db["base_papers"].update_one({"_id": existing_my_paper["_id"]}, {"$set": update_fields})
+            saved_paper = await db["base_papers"].find_one({"_id": existing_my_paper["_id"]})
+
+            await db["students"].update_many(
+                {"rollNumber": {"$in": member_rolls}},
                 {
                     "$set": {
                         "paperId": paper_id,
@@ -234,24 +293,42 @@ async def submit_my_paper(req: BasePaperSubmit, current_user: dict = Depends(get
                         "normalizedTitle": norm_title,
                         "paperPdfUrl": final_pdf_url,
                         "paperPdfFileName": final_pdf_name,
-                        "paperUpdatedAt": now
+                        "paperUpdatedAt": now,
                     }
-                }
+                },
             )
+            if team:
+                await sync_team_tracking_snapshot(
+                    db,
+                    team,
+                    paper_doc=saved_paper,
+                    history_event={
+                        "action": "Base Paper Updated",
+                        "remarks": f"Title updated to '{clean_title}' by {student['name']} ({roll}).",
+                        "updatedByName": student["name"] or roll,
+                        "updatedByRole": "student",
+                    },
+                )
+
             return {
                 "message": "Base paper title and PDF updated successfully.",
                 "paper": {
                     "id": str(existing_my_paper.get("_id") or paper_id),
                     "paperId": paper_id,
                     "title": clean_title,
-                    "rollNumber": roll,
-                    "studentName": student["name"],
-                    "section": student["section"],
-                    "academicYear": student["academicYear"],
+                    "rollNumber": saved_paper.get("rollNumber", roll),
+                    "studentName": saved_paper.get("studentName") or student["name"],
+                    "section": saved_paper.get("section") or student["section"],
+                    "academicYear": saved_paper.get("academicYear") or student["academicYear"],
+                    "teamId": team_id,
+                    "teamName": team_name,
+                    "memberRolls": member_rolls if team_id else [],
+                    "uploadedByRoll": roll,
+                    "uploadedByName": student["name"],
                     "pdfUrl": final_pdf_url,
                     "pdfFileName": final_pdf_name,
                     "pdfPublicId": final_pdf_public_id,
-                    "updatedAt": now
+                    "updatedAt": now,
                 }
             }
         else:
@@ -269,13 +346,19 @@ async def submit_my_paper(req: BasePaperSubmit, current_user: dict = Depends(get
                 "pdfFileName": final_pdf_name,
                 "pdfPublicId": final_pdf_public_id,
                 "pdfResourceType": final_pdf_res_type,
+                "uploadedByRoll": roll,
+                "uploadedByName": student["name"],
                 "createdAt": now,
-                "updatedAt": now
+                "updatedAt": now,
             }
-            res = await db["base_papers"].insert_one(doc)
+            if team_id:
+                doc["teamId"] = team_id
+                doc["teamName"] = team_name
+                doc["memberRolls"] = member_rolls
 
-            await db["students"].update_one(
-                {"rollNumber": roll},
+            res = await db["base_papers"].insert_one(doc)
+            await db["students"].update_many(
+                {"rollNumber": {"$in": member_rolls}},
                 {
                     "$set": {
                         "paperId": paper_id,
@@ -284,10 +367,22 @@ async def submit_my_paper(req: BasePaperSubmit, current_user: dict = Depends(get
                         "paperPdfUrl": final_pdf_url,
                         "paperPdfFileName": final_pdf_name,
                         "paperSubmittedAt": now,
-                        "paperUpdatedAt": now
+                        "paperUpdatedAt": now,
                     }
-                }
+                },
             )
+            if team:
+                await sync_team_tracking_snapshot(
+                    db,
+                    team,
+                    paper_doc=doc,
+                    history_event={
+                        "action": "Base Paper Submitted",
+                        "remarks": f"Base paper '{clean_title}' submitted by {student['name']} ({roll}).",
+                        "updatedByName": student["name"] or roll,
+                        "updatedByRole": "student",
+                    },
+                )
 
             return {
                 "message": "Base paper title and PDF added successfully.",
@@ -299,20 +394,30 @@ async def submit_my_paper(req: BasePaperSubmit, current_user: dict = Depends(get
                     "studentName": student["name"],
                     "section": student["section"],
                     "academicYear": student["academicYear"],
+                    "teamId": team_id,
+                    "teamName": team_name,
+                    "memberRolls": member_rolls if team_id else [],
+                    "uploadedByRoll": roll,
+                    "uploadedByName": student["name"],
                     "pdfUrl": final_pdf_url,
                     "pdfFileName": final_pdf_name,
                     "pdfPublicId": final_pdf_public_id,
                     "createdAt": now,
-                    "updatedAt": now
+                    "updatedAt": now,
                 }
             }
 
     except DuplicateKeyError:
         conflict = await db["base_papers"].find_one({
             "normalizedTitle": norm_title,
-            "rollNumber": {"$ne": roll}
+            "rollNumber": {"$nin": member_rolls},
         })
         if conflict:
+            if conflict.get("teamName"):
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail=f"This paper title is already taken by Team '{conflict['teamName']}'.",
+                )
             owner_name = conflict.get("studentName") or "another student"
             owner_roll = conflict.get("rollNumber") or "N/A"
             raise HTTPException(
@@ -411,18 +516,48 @@ async def get_paper_tracking(
         students_in_filter = await db["students"].find(filtered_query, student_proj).to_list(10000)
     total_students = len(students_in_filter)
 
-    rolls = [s.get("rollNumber") for s in students_in_filter if s.get("rollNumber")]
-    paper_map = {}
-    if rolls:
-        papers_cursor = db["base_papers"].find({"rollNumber": {"$in": rolls}})
-        async for p in papers_cursor:
-            paper_map[p.get("rollNumber")] = p
+    rolls = [normalize_roll(s.get("rollNumber")) for s in students_in_filter if s.get("rollNumber")]
+
+    # Fetch team mappings, tracking docs, and base papers in parallel
+    roll_to_team = await resolve_student_teams_bulk(db, rolls) if rolls else {}
+    team_ids = list({t["teamId"] for t in roll_to_team.values() if t.get("teamId")})
+
+    paper_docs, tracking_docs = await asyncio.gather(
+        db["base_papers"].find(
+            {"$or": [{"teamId": {"$in": team_ids}}, {"rollNumber": {"$in": rolls}}]}
+            if (team_ids or rolls) else {"rollNumber": None}
+        ).to_list(None),
+        db["team_paper_tracking"].find({"teamId": {"$in": team_ids}}).to_list(None) if team_ids else asyncio.sleep(0, result=[]),
+    )
+
+    paper_by_roll = {}
+    paper_by_team = {}
+    for p in paper_docs:
+        if p.get("rollNumber"):
+            paper_by_roll[normalize_roll(p["rollNumber"])] = p
+        if p.get("teamId"):
+            paper_by_team[p["teamId"]] = p
+
+    tracking_by_team = {tr["teamId"]: format_tracking_doc(tr) for tr in tracking_docs}
+
+    def _resolve_paper_for_student(stu_doc):
+        r = normalize_roll(stu_doc.get("rollNumber"))
+        team_doc = roll_to_team.get(r)
+        if team_doc:
+            tid = team_doc["teamId"]
+            if tid in paper_by_team:
+                return paper_by_team[tid]
+            for mr in (team_doc.get("memberRolls") or []):
+                nmr = normalize_roll(mr)
+                if nmr in paper_by_roll:
+                    return paper_by_roll[nmr]
+        return paper_by_roll.get(r)
 
     selected_count = 0
     not_selected_count = 0
     for s in students_in_filter:
-        r = s.get("rollNumber")
-        has_paper = (r in paper_map) or bool(s.get("paperTitle") or s.get("paperId"))
+        p = _resolve_paper_for_student(s)
+        has_paper = (p is not None) or bool(s.get("paperTitle") or s.get("paperId"))
         if has_paper:
             selected_count += 1
         else:
@@ -431,8 +566,11 @@ async def get_paper_tracking(
     filtered_list = []
     status_lower = (status_filter or "all").lower().strip()
     for s in students_in_filter:
-        r = s.get("rollNumber")
-        p = paper_map.get(r)
+        r = normalize_roll(s.get("rollNumber"))
+        team_doc = roll_to_team.get(r)
+        tid = team_doc["teamId"] if team_doc else None
+        tr = tracking_by_team.get(tid) if tid else None
+        p = _resolve_paper_for_student(s)
         has_paper = (p is not None) or bool(s.get("paperTitle") or s.get("paperId"))
 
         if status_lower == "selected" and not has_paper:
@@ -450,15 +588,25 @@ async def get_paper_tracking(
         filtered_list.append(
             PaperTrackingStudentItem(
                 id=str(s.get("_id") or s.get("id")),
-                rollNumber=s.get("rollNumber", ""),
+                rollNumber=r,
                 name=(s.get("name") or s.get("studentName") or "").strip(),
                 section=s.get("section", ""),
                 academicYear=s.get("academicYear", ""),
+                teamId=tid,
+                teamName=team_doc.get("teamName") if team_doc else None,
+                memberRolls=[normalize_roll(mr) for mr in (team_doc.get("memberRolls") or [])] if team_doc else [],
                 status="Selected" if has_paper else "Not Selected",
                 paperId=p_id if has_paper else None,
                 paperTitle=p_title if has_paper else None,
                 pdfUrl=p_pdf_url if has_paper else None,
                 pdfFileName=p_pdf_name if has_paper else None,
+                conferenceName=tr.get("conferenceName") if tr else None,
+                submissionStatus=tr.get("submissionStatus") if tr else ("Base Paper Submitted" if has_paper else "Not Started"),
+                reviewStatus=tr.get("reviewStatus") if tr else "Pending",
+                approvalStatus=tr.get("approvalStatus") if tr else "Pending",
+                publicationStatus=tr.get("publicationStatus") if tr else "Not Published",
+                coordinatorRemarks=tr.get("coordinatorRemarks") if tr else "",
+                adminRemarks=tr.get("adminRemarks") if tr else "",
                 submittedAt=submitted_at_str if has_paper else None
             )
         )
@@ -467,10 +615,94 @@ async def get_paper_tracking(
         q_norm = search.strip().lower()
         filtered_list = [
             item for item in filtered_list
-            if q_norm in item.name.lower() or q_norm in item.rollNumber.lower() or (item.paperTitle and q_norm in item.paperTitle.lower())
+            if q_norm in item.name.lower()
+            or q_norm in item.rollNumber.lower()
+            or (item.teamName and q_norm in item.teamName.lower())
+            or (item.paperTitle and q_norm in item.paperTitle.lower())
         ]
 
     filtered_list.sort(key=lambda x: x.rollNumber)
+
+    # Build team-level tracking list deduplicated by teamId
+    stu_by_roll = {normalize_roll(s.get("rollNumber")): s for s in students_in_filter}
+    unique_teams_by_id = {}
+    for team_doc in roll_to_team.values():
+        unique_teams_by_id[team_doc["teamId"]] = team_doc
+
+    all_team_items: List[PaperTrackingTeamItem] = []
+    teams_selected_cnt = 0
+    teams_not_selected_cnt = 0
+
+    for tid, team_doc in unique_teams_by_id.items():
+        t_rolls = [normalize_roll(mr) for mr in (team_doc.get("memberRolls") or []) if normalize_roll(mr)]
+        t_names = [
+            (stu_by_roll[mr].get("name") or stu_by_roll[mr].get("studentName") or "").strip()
+            if mr in stu_by_roll else ""
+            for mr in t_rolls
+        ]
+        p = paper_by_team.get(tid)
+        if not p:
+            for mr in t_rolls:
+                if mr in paper_by_roll:
+                    p = paper_by_roll[mr]
+                    break
+        tr = tracking_by_team.get(tid) or {}
+        has_paper = p is not None
+        if has_paper:
+            teams_selected_cnt += 1
+        else:
+            teams_not_selected_cnt += 1
+
+        if status_lower == "selected" and not has_paper:
+            continue
+        if status_lower in ["not_selected", "not selected", "pending"] and has_paper:
+            continue
+
+        submitted_at_dt = (p.get("createdAt") or p.get("updatedAt")) if p else None
+        submitted_at_str = submitted_at_dt.isoformat() if isinstance(submitted_at_dt, datetime) else str(submitted_at_dt or "")
+        t_item = PaperTrackingTeamItem(
+            id=tid,
+            teamId=tid,
+            serialNumber=str(team_doc.get("serialNumber") or ""),
+            teamName=team_doc.get("teamName", ""),
+            memberRolls=t_rolls,
+            memberNames=[n for n in t_names if n],
+            section=team_doc.get("section", ""),
+            sections=team_doc.get("sections", []),
+            academicYear=team_doc.get("academicYear", ""),
+            status="Selected" if has_paper else "Not Selected",
+            paperId=p.get("paperId") if p else None,
+            paperTitle=p.get("title") if p else None,
+            pdfUrl=p.get("pdfUrl") if p else None,
+            pdfFileName=p.get("pdfFileName") if p else None,
+            selectedConferenceId=tr.get("selectedConferenceId"),
+            conferenceName=tr.get("conferenceName"),
+            submissionStatus=tr.get("submissionStatus") or ("Base Paper Submitted" if has_paper else "Not Started"),
+            reviewStatus=tr.get("reviewStatus") or "Pending",
+            approvalStatus=tr.get("approvalStatus") or "Pending",
+            publicationStatus=tr.get("publicationStatus") or "Not Published",
+            paymentDetails=tr.get("paymentDetails") or {"status": "Unpaid", "amount": "", "transactionId": "", "notes": ""},
+            coordinatorRemarks=tr.get("coordinatorRemarks") or "",
+            adminRemarks=tr.get("adminRemarks") or "",
+            uploadedDocuments=tr.get("uploadedDocuments") or [],
+            history=tr.get("history") or [],
+            submittedAt=submitted_at_str if has_paper else None,
+        )
+
+        if search and search.strip():
+            q_norm = search.strip().lower()
+            matches = (
+                q_norm in t_item.teamName.lower()
+                or any(q_norm in r.lower() for r in t_item.memberRolls)
+                or any(q_norm in n.lower() for n in t_item.memberNames)
+                or (t_item.paperTitle and q_norm in t_item.paperTitle.lower())
+            )
+            if not matches:
+                continue
+
+        all_team_items.append(t_item)
+
+    all_team_items.sort(key=lambda t: (0, int(t.serialNumber), t.teamName) if (t.serialNumber or "").isdigit() else (1, 0, t.teamName))
 
     total_results = len(filtered_list)
     total_pages = max(1, (total_results + limit - 1) // limit)
@@ -484,6 +716,12 @@ async def get_paper_tracking(
             notSelectedCount=not_selected_count
         ),
         students=paginated_items,
+        teams=all_team_items,
+        teamSummary=PaperTrackingTeamSummary(
+            totalTeams=len(unique_teams_by_id),
+            selectedTeamsCount=teams_selected_cnt,
+            notSelectedTeamsCount=teams_not_selected_cnt,
+        ),
         availableSections=avail_sections,
         availableAcademicYears=avail_years,
         total=total_results,
@@ -550,6 +788,9 @@ async def find_related_papers(
     papers_cursor = db["base_papers"].find(scope_query)
     papers = await papers_cursor.to_list(5000)
 
+    paper_rolls = [normalize_roll(p.get("rollNumber")) for p in papers if p.get("rollNumber")]
+    roll_to_team = await resolve_student_teams_bulk(db, paper_rolls) if paper_rolls else {}
+
     matched_results: List[dict] = []
 
     for p in papers:
@@ -565,12 +806,16 @@ async def find_related_papers(
             score = round((len(matched_kws) / total_keywords_count) * 100, 1)
             submitted_at = p.get("createdAt") or p.get("updatedAt")
             submitted_at_str = submitted_at.isoformat() if isinstance(submitted_at, datetime) else str(submitted_at or "")
+            team_doc = roll_to_team.get(normalize_roll(p.get("rollNumber")))
 
             matched_results.append({
                 "paperId": p.get("paperId", ""),
                 "paperTitle": paper_title,
                 "rollNumber": p.get("rollNumber", ""),
                 "studentName": p.get("studentName", ""),
+                "teamId": p.get("teamId") or (team_doc.get("teamId") if team_doc else None),
+                "teamName": p.get("teamName") or (team_doc.get("teamName") if team_doc else None),
+                "memberRolls": p.get("memberRolls") or (team_doc.get("memberRolls") if team_doc else []),
                 "section": p.get("section", ""),
                 "academicYear": p.get("academicYear", ""),
                 "pdfUrl": p.get("pdfUrl"),
@@ -593,6 +838,9 @@ async def find_related_papers(
                 paperTitle=item["paperTitle"],
                 rollNumber=item["rollNumber"],
                 studentName=item["studentName"],
+                teamId=item.get("teamId"),
+                teamName=item.get("teamName"),
+                memberRolls=item.get("memberRolls", []),
                 section=item["section"],
                 academicYear=item["academicYear"],
                 pdfUrl=item.get("pdfUrl"),

@@ -7,6 +7,11 @@ from app.database.connection import get_database
 from app.core.dependencies import get_current_user
 from app.schemas.applications import ApplicationSubmitRequest
 from app.services.cloudinary_service import delete_image_from_cloudinary
+from app.services.team_service import (
+    resolve_student_team,
+    sync_team_tracking_snapshot,
+    normalize_roll,
+)
 
 router = APIRouter(prefix="/applications", tags=["Applications"])
 logger = logging.getLogger("conferly.applications")
@@ -20,6 +25,11 @@ def format_app_doc(doc: dict) -> dict:
         "rollNumber": doc.get("rollNumber", ""),
         "studentName": doc.get("studentName", ""),
         "section": doc.get("section", ""),
+        "teamId": doc.get("teamId"),
+        "teamName": doc.get("teamName"),
+        "memberRolls": doc.get("memberRolls", []),
+        "appliedByRoll": doc.get("appliedByRoll") or doc.get("rollNumber", ""),
+        "appliedByName": doc.get("appliedByName") or doc.get("studentName", ""),
         "status": doc.get("status", "Applied"),
         "appliedAt": doc.get("appliedAt", ""),
         "screenshotProof": doc.get("screenshotProof", ""),
@@ -64,7 +74,7 @@ async def submit_application_proof(
     db = get_database()
 
     # Verify student section status if current user is student or from request
-    roll = req.rollNumber or current_user.get("rollNumber")
+    roll = normalize_roll(req.rollNumber or current_user.get("rollNumber") or "")
     student_doc = await db.students.find_one({"rollNumber": roll})
 
     if student_doc:
@@ -78,24 +88,49 @@ async def submit_application_proof(
                 )
 
     today_str = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    student_obj_id = str(student_doc.get("_id")) if student_doc else (req.studentId or "")
+    team = await resolve_student_team(db, roll, student_obj_id)
+    team_id = team["teamId"] if team else None
+    team_name = team.get("teamName") if team else None
+    member_rolls = [normalize_roll(r) for r in (team.get("memberRolls") or []) if normalize_roll(r)] if team else ([roll] if roll else [])
 
-    # Find existing application for conference and student
-    match_query = {
-        "conferenceId": req.conferenceId,
-        "$or": [
-            {"rollNumber": roll},
-            {"studentId": str(student_doc.get("_id")) if student_doc else req.studentId},
-        ],
-    }
+    # Find existing application for conference and student/team
+    if team_id:
+        match_query = {
+            "conferenceId": req.conferenceId,
+            "$or": [
+                {"teamId": team_id},
+                {"rollNumber": {"$in": member_rolls}},
+                {"studentId": student_obj_id},
+            ],
+        }
+    else:
+        match_query = {
+            "conferenceId": req.conferenceId,
+            "$or": [
+                {"rollNumber": roll},
+                {"studentId": student_obj_id},
+            ],
+        }
+
+    actor_name = (
+        (student_doc.get("name") or student_doc.get("studentName") if student_doc else req.studentName)
+        or current_user.get("name", "")
+    )
+    existing_app = await db.applications.find_one(match_query)
 
     update_payload = {
         "conferenceId": req.conferenceId,
-        "studentId": str(student_doc.get("_id")) if student_doc else (req.studentId or ""),
-        "rollNumber": roll,
-        "studentName": (student_doc.get("name") if student_doc else req.studentName)
-        or current_user.get("name", ""),
+        "studentId": existing_app.get("studentId") if existing_app else student_obj_id,
+        "rollNumber": existing_app.get("rollNumber") if existing_app else roll,
+        "studentName": existing_app.get("studentName") if existing_app else actor_name,
         "section": (student_doc.get("section") if student_doc else req.section)
         or current_user.get("section", ""),
+        "teamId": team_id,
+        "teamName": team_name,
+        "memberRolls": member_rolls if team_id else [],
+        "appliedByRoll": roll,
+        "appliedByName": actor_name,
         "status": "Applied",
         "appliedAt": today_str,
         "screenshotProof": req.screenshotProof.strip(),
@@ -103,7 +138,6 @@ async def submit_application_proof(
         "cloudinaryPublicId": req.cloudinaryPublicId,
     }
 
-    existing_app = await db.applications.find_one(match_query)
     if existing_app:
         old_public_id = existing_app.get("cloudinaryPublicId")
         # If image was replaced with a new one, remove the old Cloudinary image
@@ -119,6 +153,44 @@ async def submit_application_proof(
     else:
         res = await db.applications.insert_one(update_payload)
         saved_doc = await db.applications.find_one({"_id": res.inserted_id})
+
+    if team:
+        c_or = [{"id": req.conferenceId}]
+        if ObjectId.is_valid(req.conferenceId):
+            c_or.insert(0, {"_id": ObjectId(req.conferenceId)})
+        conf_doc = await db.conferences.find_one({"$or": c_or})
+        tr_doc = await sync_team_tracking_snapshot(
+            db,
+            team,
+            app_docs=[saved_doc],
+            history_event={
+                "action": "Conference Application Submitted",
+                "status": "Applied",
+                "remarks": (
+                    f"Applied to '{conf_doc.get('shortName') if conf_doc else req.conferenceId}' "
+                    f"with proof by {actor_name} ({roll})."
+                ),
+                "updatedByName": actor_name or roll,
+                "updatedByRole": "student",
+            },
+        )
+        if conf_doc and tr_doc:
+            await db.team_paper_tracking.update_one(
+                {"teamId": team_id},
+                {
+                    "$set": {
+                        "selectedConferenceId": str(conf_doc.get("_id") or conf_doc.get("id")),
+                        "conferenceName": conf_doc.get("shortName"),
+                        "conferenceFullName": conf_doc.get("fullName"),
+                        "conferenceDeadline": conf_doc.get("deadline"),
+                        "conferenceVenue": conf_doc.get("venue"),
+                        "conferenceDates": conf_doc.get("dates"),
+                        "submissionStatus": "Applied"
+                        if tr_doc.get("submissionStatus") in (None, "", "Not Started", "Base Paper Submitted", "Conference Selected")
+                        else tr_doc.get("submissionStatus"),
+                    }
+                },
+            )
 
     return format_app_doc(saved_doc)
 
@@ -138,9 +210,14 @@ async def delete_application(
     if not app_doc:
         raise HTTPException(status_code=404, detail="Application not found")
 
-    # If student, verify ownership
+    # If student, verify individual or team ownership
     if current_user.get("role") == "student":
-        if app_doc.get("rollNumber") != current_user.get("rollNumber"):
+        own_roll = normalize_roll(current_user.get("rollNumber") or "")
+        is_owner = normalize_roll(app_doc.get("rollNumber") or "") == own_roll
+        if not is_owner and app_doc.get("teamId"):
+            own_team = await resolve_student_team(db, own_roll)
+            is_owner = bool(own_team and own_team.get("teamId") == app_doc.get("teamId"))
+        if not is_owner:
             raise HTTPException(status_code=403, detail="Not authorized to delete this application")
 
     # Remove Cloudinary asset if present

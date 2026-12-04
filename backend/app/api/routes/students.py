@@ -15,6 +15,7 @@ from app.schemas.students import (
     StudentPasswordReset,
 )
 from app.schemas.common import MessageResponse, StatusResponse
+from app.services.team_service import resolve_student_team, normalize_roll
 
 router = APIRouter(prefix="/students", tags=["Students"])
 
@@ -439,11 +440,36 @@ async def bulk_delete_students(
 @router.get("/{id}/applications")
 async def get_student_applications(id: str, current_user: dict = Depends(get_current_user)):
     db = get_database()
-    apps = await db["applications"].find({"$or": [{"studentId": id}, {"rollNumber": id}]}).to_list(100)
+    stu = await db["students"].find_one({"$or": [{"id": id}, {"rollNumber": normalize_roll(id)}, {"rollNumber": id}]})
+    stu_roll = normalize_roll(stu.get("rollNumber")) if stu else normalize_roll(id)
+    team = await resolve_student_team(db, stu_roll, id)
+    if team:
+        member_rolls = [normalize_roll(r) for r in (team.get("memberRolls") or []) if normalize_roll(r)]
+        app_query = {
+            "$or": [
+                {"teamId": team["teamId"]},
+                {"studentId": id},
+                {"rollNumber": {"$in": member_rolls}},
+            ]
+        }
+    else:
+        app_query = {"$or": [{"studentId": id}, {"rollNumber": id}, {"rollNumber": stu_roll}]}
+
+    apps = await db["applications"].find(app_query).to_list(100)
+    seen_confs = set()
+    results = []
     for a in apps:
+        cid = str(a.get("conferenceId", ""))
+        if cid in seen_confs:
+            continue
+        seen_confs.add(cid)
         a["id"] = str(a.get("id") or a.get("_id"))
         a.pop("_id", None)
-    return apps
+        if team:
+            a["teamId"] = team["teamId"]
+            a["teamName"] = team.get("teamName")
+        results.append(a)
+    return results
 
 
 @router.post("/import-bulk", response_model=MessageResponse)

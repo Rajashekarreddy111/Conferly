@@ -8,6 +8,7 @@ class ConferenceCreate(BaseModel):
     deadline: str  # YYYY-MM-DD
     scope: str = "global"  # "global" | "targeted"
     targetSections: Optional[List[str]] = []
+    targetTeams: Optional[List[str]] = []
     targetStudents: Optional[List[str]] = []
     creatorName: Optional[str] = "Admin"
     creatorRole: Optional[str] = "admin"
@@ -21,6 +22,7 @@ class ConferenceUpdate(BaseModel):
     deadline: str
     scope: Optional[str] = "global"
     targetSections: Optional[List[str]] = []
+    targetTeams: Optional[List[str]] = []
     targetStudents: Optional[List[str]] = []
     venue: Optional[str] = None
     dates: Optional[str] = None
@@ -38,6 +40,9 @@ class ConferenceResponse(BaseModel):
     createdAt: Optional[str] = None
     scope: str = "global"
     targetSections: Optional[List[str]] = []
+    targetTeams: Optional[List[str]] = []
+    targetTeamNames: Optional[List[str]] = []
+    appliedTeams: Optional[List[str]] = []
     targetStudents: Optional[List[str]] = []
     status: str = "Active"
     venue: Optional[str] = None

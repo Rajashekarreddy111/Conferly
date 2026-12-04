@@ -7,6 +7,7 @@ from app.database.connection import get_database
 from app.core.dependencies import require_coordinator_or_admin
 from app.core.date_utils import normalize_date, is_past_deadline
 from app.api.routes.conferences import format_conf_doc, get_conference_tracking
+from app.services.team_service import resolve_student_team, build_team_detail_payload, normalize_roll
 
 router = APIRouter(prefix="/tracking", tags=["Tracking"])
 
@@ -49,17 +50,19 @@ async def get_student_tracking(
         "status": student_doc.get("status", "Active"),
     }
 
-    # Fetch eligible conferences and student applications concurrently
+    # Resolve team membership so tracking reflects shared team conference proofs and tracking status
+    team = await resolve_student_team(db, student_data["rollNumber"], student_data["id"])
+    member_rolls = [normalize_roll(r) for r in (team.get("memberRolls") or []) if normalize_roll(r)] if team else [normalize_roll(student_data["rollNumber"])]
+    app_filter = (
+        {"$or": [{"teamId": team["teamId"]}, {"rollNumber": {"$in": member_rolls}}, {"studentId": student_data["id"]}]}
+        if team else
+        {"$or": [{"rollNumber": student_data["rollNumber"]}, {"studentId": student_data["id"]}]}
+    )
+
+    # Fetch eligible conferences and student/team applications concurrently
     raw_confs, raw_apps = await asyncio.gather(
         db.conferences.find().to_list(None),
-        db.applications.find(
-            {
-                "$or": [
-                    {"rollNumber": student_data["rollNumber"]},
-                    {"studentId": student_data["id"]}
-                ]
-            }
-        ).to_list(None),
+        db.applications.find(app_filter).to_list(None),
     )
 
     eligible_confs = []
@@ -91,10 +94,17 @@ async def get_student_tracking(
             "appliedAt": app.get("appliedAt") if app else None,
             "screenshotProof": app.get("screenshotProof") if app else None,
             "proofFileName": app.get("proofFileName") if app else None,
+            "appliedByRoll": (app.get("appliedByRoll") or app.get("rollNumber")) if app else None,
         })
+
+    team_details = await build_team_detail_payload(db, team) if team else None
+    if team:
+        student_data["teamId"] = team["teamId"]
+        student_data["teamName"] = team.get("teamName")
 
     return {
         "student": student_data,
+        "team": team_details,
         "conferences": conferences_list
     }
 
