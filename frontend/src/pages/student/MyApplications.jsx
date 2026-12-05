@@ -7,6 +7,7 @@ import {
   Clock,
   CheckCircle2,
   Sparkles,
+  Users,
 } from 'lucide-react';
 import { DashboardLayout } from '../../components/layout/DashboardLayout';
 import { DataTable } from '../../components/common/DataTable';
@@ -89,7 +90,14 @@ export const MyApplications = () => {
       sortable: true,
       render: (row) => (
         <div>
-          <span className="font-bold text-white text-sm">{row.conferenceShortName}</span>
+          <div className="flex items-center gap-2">
+            <span className="font-bold text-white text-sm">{row.conferenceShortName}</span>
+            {row.teamName && (
+              <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-cerulean-950/60 text-cerulean-300 border border-cerulean-500/30">
+                Team {row.teamName}
+              </span>
+            )}
+          </div>
           <p className="text-xs text-slate-300 mt-0.5 line-clamp-1">{row.conferenceFullName}</p>
         </div>
       ),
@@ -157,6 +165,24 @@ export const MyApplications = () => {
       subtitle="View all verified conference submissions and uploaded screenshot receipts"
     >
       <div className="space-y-6">
+        {(user?.teamName || applications.some((a) => a.teamName)) && (
+          <div className="p-3.5 rounded-2xl bg-cerulean-950/30 border border-cerulean-500/30 flex flex-wrap items-center justify-between gap-2 text-xs text-cerulean-100">
+            <div className="flex items-center gap-2">
+              <Users className="w-4 h-4 text-cerulean-400 shrink-0" />
+              <span>
+                Showing shared team applications for{' '}
+                <strong className="text-white">
+                  Team {user?.teamName || applications.find((a) => a.teamName)?.teamName}
+                </strong>
+                {Array.isArray(user?.teamMemberRolls) && user.teamMemberRolls.length > 0 && (
+                  <span className="font-mono text-slate-300 ml-1.5">
+                    ({user.teamMemberRolls.join(', ')})
+                  </span>
+                )}
+              </span>
+            </div>
+          </div>
+        )}
         {loading ? (
           <LoadingSpinner text="Retrieving verified submissions..." />
         ) : applications.length === 0 ? (

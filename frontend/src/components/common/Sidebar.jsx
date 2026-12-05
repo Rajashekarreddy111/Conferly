@@ -17,6 +17,7 @@ import {
   X,
   Sparkles,
   FileText,
+  UsersRound,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { LogoutConfirmModal } from './LogoutConfirmModal';
@@ -35,9 +36,10 @@ export const Sidebar = ({ isOpen, onClose }) => {
     navigate('/login');
   };
 
-  // 1. Admin navigation items (9 pages)
+  // 1. Admin navigation items (10 pages, single Team Management entry)
   const adminNav = [
     { label: 'Dashboard', path: '/admin/dashboard', icon: LayoutDashboard },
+    { label: 'Team Management', path: '/admin/team-management', icon: UsersRound },
     { label: 'Paper Title Tracking', path: '/admin/paper-tracking', icon: FileText },
     { label: 'Find Related Papers', path: '/admin/find-papers', icon: Sparkles },
     { label: 'Manage Sections', path: '/admin/sections', icon: Layers },
@@ -48,9 +50,10 @@ export const Sidebar = ({ isOpen, onClose }) => {
     { label: 'Settings', path: '/admin/settings', icon: Settings },
   ];
 
-  // 2. Coordinator navigation items (8 pages)
+  // 2. Coordinator navigation items (9 pages, single Team Management entry)
   const coordNav = [
     { label: 'Dashboard', path: '/coordinator/dashboard', icon: LayoutDashboard },
+    { label: 'Team Management', path: '/coordinator/team-management', icon: UsersRound },
     { label: 'Paper Title Tracking', path: '/coordinator/paper-tracking', icon: FileText },
     { label: 'Find Related Papers', path: '/coordinator/find-papers', icon: Sparkles },
     { label: 'Manage Students', path: '/coordinator/students', icon: GraduationCap },
@@ -60,9 +63,10 @@ export const Sidebar = ({ isOpen, onClose }) => {
     { label: 'Profile & Settings', path: '/coordinator/profile', icon: UserCircle },
   ];
 
-  // 3. Student navigation items (5 pages)
+  // 3. Student navigation items (6 pages, single Team Management entry)
   const studentNav = [
     { label: 'Dashboard', path: '/student/dashboard', icon: LayoutDashboard },
+    { label: 'Team Management', path: '/student/team-management', icon: UsersRound },
     { label: 'Base Paper Title', path: '/student/base-paper', icon: FileText },
     { label: 'All Conferences', path: '/student/conferences', icon: Compass },
     { label: 'My Applications', path: '/student/applications', icon: FileCheck2 },

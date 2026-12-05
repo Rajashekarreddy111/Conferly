@@ -26,8 +26,12 @@ export const Badge = ({ status, variant, children, className = '' }) => {
     styles = 'bg-cyan-950/60 text-cyan-300 border-cyan-500/40';
   } else if (val === 'global') {
     styles = 'bg-cerulean-950/40 text-cerulean-300 border-cerulean-600/40';
-  } else if (val === 'targeted') {
+  } else if (val === 'targeted' || val === 'pending' || val === 'under review' || val === 'conference selected') {
     styles = 'bg-amber-950/40 text-amber-300 border-amber-600/40';
+  } else if (val === 'approved' || val === 'published' || val === 'base paper submitted' || val === 'reviewed' || val === 'paid') {
+    styles = 'bg-emerald-950/50 text-emerald-300 border-emerald-500/30';
+  } else if (val === 'rejected' || val === 'not started') {
+    styles = 'bg-rose-950/40 text-rose-300 border-rose-500/30';
   }
 
   return (

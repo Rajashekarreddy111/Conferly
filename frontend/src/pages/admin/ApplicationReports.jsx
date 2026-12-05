@@ -308,7 +308,7 @@ export const ApplicationReports = () => {
       ) : (
         <div className="space-y-6">
           {/* Summary Metric Cards */}
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+          <div className="grid grid-cols-2 lg:grid-cols-5 gap-3 sm:gap-4">
             <div className="p-4 sm:p-5 rounded-2xl bg-jet-900 border border-jet-700/60 shadow-card-dark">
               <span className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider block">
                 Total Students
@@ -316,6 +316,17 @@ export const ApplicationReports = () => {
               <p className="text-2xl sm:text-3xl font-extrabold text-white mt-1">
                 {summary.totalStudents || 0}
               </p>
+            </div>
+            <div className="p-4 sm:p-5 rounded-2xl bg-jet-900 border border-cerulean-500/30 shadow-card-dark">
+              <span className="text-[11px] font-semibold text-cerulean-400 uppercase tracking-wider block">
+                Mapped Teams
+              </span>
+              <p className="text-2xl sm:text-3xl font-extrabold text-white mt-1">
+                {summary.totalTeams || 0}
+              </p>
+              <span className="text-[11px] text-slate-400 mt-0.5 block">
+                {summary.teamsWithBasePaper || 0} with base paper
+              </span>
             </div>
             <div className="p-4 sm:p-5 rounded-2xl bg-jet-900 border border-emerald-500/30 shadow-card-dark">
               <span className="text-[11px] font-semibold text-emerald-400 uppercase tracking-wider block">

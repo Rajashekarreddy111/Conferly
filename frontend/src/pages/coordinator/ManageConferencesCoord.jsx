@@ -28,6 +28,7 @@ import { ConfirmModal } from '../../components/common/ConfirmModal';
 import { ExcelUploadModal } from '../../components/common/ExcelUploadModal';
 import { conferencesApi } from '../../api/conferencesApi';
 import { sectionsApi } from '../../api/sectionsApi';
+import { teamsApi } from '../../api/teamsApi';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
 import { formatDate, getTimeRemaining } from '../../utils/dateUtils';
@@ -43,6 +44,7 @@ export const ManageConferencesCoord = () => {
   const [conferences, setConferences] = useState([]);
   const [suggestions, setSuggestions] = useState([]);
   const [sections, setSections] = useState([]);
+  const [teams, setTeams] = useState([]);
   const [loading, setLoading] = useState(true);
   const [filterStatus, setFilterStatus] = useState('ALL');
 
@@ -64,6 +66,7 @@ export const ManageConferencesCoord = () => {
     dates: '',
     scope: 'targeted',
     targetSections: [],
+    targetTeams: [],
   });
 
   // Duplicate Warning Modal
@@ -85,14 +88,16 @@ export const ManageConferencesCoord = () => {
   const loadData = async () => {
     setLoading(true);
     try {
-      const [confList, suggList, secList] = await Promise.all([
+      const [confList, suggList, secList, teamList] = await Promise.all([
         conferencesApi.getConferences('coordinator', user?.assignedSections),
         conferencesApi.getSuggestions(),
         sectionsApi.getSections(),
+        teamsApi.getTeams().catch(() => []),
       ]);
       setConferences(confList || []);
       setSuggestions(suggList || []);
       setSections(secList || []);
+      setTeams(teamList || []);
     } catch {
       toast.error('Failed to load conference listings.');
     } finally {
@@ -119,6 +124,7 @@ export const ManageConferencesCoord = () => {
       dates: '',
       scope: 'targeted',
       targetSections: user?.assignedSections || [],
+      targetTeams: [],
     });
     setModalOpen(true);
   };
@@ -134,6 +140,7 @@ export const ManageConferencesCoord = () => {
       dates: conf.dates || '',
       scope: conf.scope || 'targeted',
       targetSections: conf.targetSections || [],
+      targetTeams: conf.targetTeams || [],
     });
     setModalOpen(true);
   };
@@ -145,6 +152,16 @@ export const ManageConferencesCoord = () => {
         return { ...prev, targetSections: prev.targetSections.filter((s) => s !== secName) };
       }
       return { ...prev, targetSections: [...prev.targetSections, secName] };
+    });
+  };
+
+  const handleToggleTeamTarget = (teamId) => {
+    setFormData((prev) => {
+      const exists = prev.targetTeams.includes(teamId);
+      if (exists) {
+        return { ...prev, targetTeams: prev.targetTeams.filter((t) => t !== teamId) };
+      }
+      return { ...prev, targetTeams: [...prev.targetTeams, teamId] };
     });
   };
 
@@ -332,24 +349,47 @@ export const ManageConferencesCoord = () => {
       },
     },
     {
-      label: 'Target Sections',
+      label: 'Target Sections & Teams',
       key: 'targetSections',
       render: (row) => (
-        <div className="flex flex-wrap gap-1 max-w-[150px]">
-          {row.scope === 'global' ? (
-            <span className="text-[11px] text-slate-400">All Sections</span>
-          ) : (row.targetSections || []).length > 0 ? (
-            row.targetSections.map((sec, i) => (
-              <span
-                key={i}
-                className="px-1.5 py-0.5 rounded bg-jet-800 text-cerulean-300 border border-jet-700 text-[10px] font-semibold"
-              >
-                {sec}
-              </span>
-            ))
-          ) : (
-            <span className="text-[11px] text-slate-500">None</span>
-          )}
+        <div className="space-y-1.5 max-w-[200px]">
+          <div className="flex flex-wrap gap-1">
+            {row.scope === 'global' ? (
+              <span className="text-[11px] text-slate-400">All Sections</span>
+            ) : (row.targetSections || []).length > 0 ? (
+              row.targetSections.map((sec, i) => (
+                <span
+                  key={i}
+                  className="px-1.5 py-0.5 rounded bg-jet-800 text-cerulean-300 border border-jet-700 text-[10px] font-semibold"
+                >
+                  {sec}
+                </span>
+              ))
+            ) : null}
+          </div>
+          {(row.appliedTeams || []).length > 0 ? (
+            <div className="flex flex-wrap gap-1">
+              {row.appliedTeams.map((tName) => (
+                <span
+                  key={`app-${tName}`}
+                  className="px-1.5 py-0.5 rounded bg-emerald-950/60 text-emerald-300 border border-emerald-500/30 text-[10px] font-bold"
+                >
+                  {tName}
+                </span>
+              ))}
+            </div>
+          ) : (row.targetTeamNames || []).length > 0 ? (
+            <div className="flex flex-wrap gap-1">
+              {row.targetTeamNames.map((tName) => (
+                <span
+                  key={`tgt-${tName}`}
+                  className="px-1.5 py-0.5 rounded bg-cerulean-950/60 text-cerulean-300 border border-cerulean-500/30 text-[10px] font-bold"
+                >
+                  {tName}
+                </span>
+              ))}
+            </div>
+          ) : null}
         </div>
       ),
     },
@@ -485,7 +525,7 @@ export const ManageConferencesCoord = () => {
                   <h4 className="text-sm font-bold text-white">Cross-Department Conference Recommendations</h4>
                   <p className="text-xs text-slate-300 mt-0.5">
                     Conferences posted by other faculty coordinators. Accepting a suggestion instantly adds your assigned sections
-                    so your students can view and submit proof receipts for it.
+                    so your teams can view and submit proof receipts for it.
                   </p>
                 </div>
               </div>
@@ -764,7 +804,7 @@ export const ManageConferencesCoord = () => {
               />
             </div>
 
-            {/* Target Sections */}
+            {/* Target Sections & Teams */}
             <div>
               <label className="block text-xs font-semibold text-slate-300 mb-1.5">
                 Targeted Cohort Sections
@@ -789,6 +829,34 @@ export const ManageConferencesCoord = () => {
                 })}
               </div>
             </div>
+
+            {teams.length > 0 && (
+              <div>
+                <label className="block text-xs font-semibold text-slate-300 mb-1.5 flex items-center gap-1.5">
+                  <Users className="w-3.5 h-3.5 text-cerulean-400" />
+                  Target Specific Teams (Team Name - Optional)
+                </label>
+                <div className="flex flex-wrap gap-1.5 p-3 rounded-xl bg-jet-800 border border-jet-600 max-h-32 overflow-y-auto">
+                  {teams.map((tm) => {
+                    const selected = formData.targetTeams.includes(tm.teamId);
+                    return (
+                      <button
+                        type="button"
+                        key={tm.teamId}
+                        onClick={() => handleToggleTeamTarget(tm.teamId)}
+                        className={`px-2.5 py-1 rounded-lg text-xs font-semibold border transition-all ${
+                          selected
+                            ? 'bg-cerulean-600 text-white border-cerulean-400'
+                            : 'bg-jet-750 text-slate-400 border-jet-600 hover:text-white'
+                        }`}
+                      >
+                        {tm.teamName}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
 
             <div className="flex justify-end gap-2 pt-3">
               <button
@@ -828,9 +896,9 @@ export const ManageConferencesCoord = () => {
           itemName={deleteModal.conf?.shortName || 'Conference'}
           actionType="delete"
           consequences={[
-            'This conference will be unlinked from your authorized student sections.',
-            'Other faculty coordinators and external students who accepted this conference remain unaffected.',
-            'Existing student submission receipts will be preserved for institutional accreditation.',
+            'This conference will be unlinked from your authorized cohort sections.',
+            'Other faculty coordinators and external teams who accepted this conference remain unaffected.',
+            'Existing team submission receipts will be preserved for institutional accreditation.',
           ]}
           confirmText="Yes, Withdraw Conference"
           isLoading={deleteModal.loading}

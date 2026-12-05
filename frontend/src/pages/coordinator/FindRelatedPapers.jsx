@@ -14,6 +14,7 @@ import {
   HelpCircle,
   ArrowRight,
   ExternalLink,
+  Users,
 } from 'lucide-react';
 import { DashboardLayout } from '../../components/layout/DashboardLayout';
 import { LoadingSpinner } from '../../components/common/LoadingSpinner';
@@ -260,7 +261,7 @@ export const FindRelatedPapers = () => {
                     <thead>
                       <tr className="border-b border-jet-700/60 bg-jet-950/60 text-slate-400 text-[11px] uppercase tracking-wider font-semibold">
                         <th className="py-3.5 px-4 text-center w-14">Rank</th>
-                        <th className="py-3.5 px-4">Student & Roll No</th>
+                        <th className="py-3.5 px-4">Team & Student</th>
                         <th className="py-3.5 px-4">Paper Title & Matched Keywords</th>
                         <th className="py-3.5 px-4 text-center">Match Score</th>
                         <th className="py-3.5 px-4 text-right">Action</th>
@@ -291,17 +292,33 @@ export const FindRelatedPapers = () => {
                               </span>
                             </td>
 
-                            {/* Student */}
+                            {/* Team & Student */}
                             <td className="py-3.5 px-4 whitespace-nowrap">
-                              <p className="font-semibold text-white">{res.studentName}</p>
-                              <div className="flex items-center gap-2 mt-0.5">
-                                <span className="font-mono text-cerulean-400 text-xs font-medium">
-                                  {res.rollNumber}
-                                </span>
-                                <span className="text-[10px] px-1.5 py-0.2 rounded bg-jet-800 text-slate-400 border border-jet-700">
-                                  {res.section}
-                                </span>
-                              </div>
+                              {res.teamName ? (
+                                <div>
+                                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-xs font-bold bg-cerulean-950/70 text-cerulean-300 border border-cerulean-500/30 mb-1">
+                                    <Users className="w-3 h-3" /> Team {res.teamName}
+                                  </span>
+                                  <p className="font-mono text-xs text-slate-300">
+                                    {(res.memberRolls && res.memberRolls.length > 0 ? res.memberRolls : [res.rollNumber]).join(', ')}
+                                  </p>
+                                  <span className="text-[10px] px-1.5 py-0.2 rounded bg-jet-800 text-slate-400 border border-jet-700 mt-0.5 inline-block">
+                                    {res.section}
+                                  </span>
+                                </div>
+                              ) : (
+                                <>
+                                  <p className="font-semibold text-white">{res.studentName}</p>
+                                  <div className="flex items-center gap-2 mt-0.5">
+                                    <span className="font-mono text-cerulean-400 text-xs font-medium">
+                                      {res.rollNumber}
+                                    </span>
+                                    <span className="text-[10px] px-1.5 py-0.2 rounded bg-jet-800 text-slate-400 border border-jet-700">
+                                      {res.section}
+                                    </span>
+                                  </div>
+                                </>
+                              )}
                             </td>
 
                             {/* Paper Title & Highlights */}
@@ -428,17 +445,29 @@ export const FindRelatedPapers = () => {
                 </div>
               </div>
 
-              {/* Student and academic info */}
+              {/* Team / Student and academic info */}
               <div className="grid grid-cols-2 gap-3">
                 <div className="p-3 rounded-xl bg-jet-950 border border-jet-700/60">
                   <span className="text-[11px] uppercase font-bold text-slate-400 flex items-center gap-1">
-                    <GraduationCap className="w-3.5 h-3.5 text-cerulean-400" /> Student
+                    {selectedPaper.teamName ? (
+                      <>
+                        <Users className="w-3.5 h-3.5 text-cerulean-400" /> Team {selectedPaper.teamName}
+                      </>
+                    ) : (
+                      <>
+                        <GraduationCap className="w-3.5 h-3.5 text-cerulean-400" /> Student
+                      </>
+                    )}
                   </span>
                   <p className="mt-1 text-sm font-semibold text-white truncate">
-                    {selectedPaper.studentName}
+                    {selectedPaper.teamName
+                      ? (selectedPaper.memberRolls || []).join(', ')
+                      : selectedPaper.studentName}
                   </p>
                   <p className="text-xs font-mono text-cerulean-400 mt-0.5">
-                    {selectedPaper.rollNumber}
+                    {selectedPaper.teamName
+                      ? `Submitted by ${selectedPaper.rollNumber}`
+                      : selectedPaper.rollNumber}
                   </p>
                 </div>
 

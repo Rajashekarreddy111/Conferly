@@ -158,7 +158,27 @@ export const CoordinatorDashboard = () => {
           </div>
 
           {/* Quick Action Navigation */}
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
+            <Link
+              to="/coordinator/team-management"
+              className="p-5 rounded-2xl bg-jet-900 hover:bg-jet-850 border border-jet-700/60 hover:border-cerulean-500/50 shadow-card-dark transition-all group flex flex-col justify-between"
+            >
+              <div className="flex items-center justify-between mb-3">
+                <div className="p-3 rounded-xl bg-cerulean-950/60 text-cerulean-400 border border-cerulean-500/30">
+                  <Users className="w-5 h-5" />
+                </div>
+                <ArrowRight className="w-4 h-4 text-slate-500 group-hover:text-cerulean-400 transition-colors" />
+              </div>
+              <div>
+                <h4 className="text-sm font-bold text-white group-hover:text-cerulean-300 transition-colors">
+                  Team Management
+                </h4>
+                <p className="text-xs text-slate-400 mt-1">
+                  Upload team Excel mappings & inspect shared team tracking
+                </p>
+              </div>
+            </Link>
+
             <Link
               to="/coordinator/paper-tracking"
               className="p-5 rounded-2xl bg-jet-900 hover:bg-jet-850 border border-jet-700/60 hover:border-cerulean-500/50 shadow-card-dark transition-all group flex flex-col justify-between"

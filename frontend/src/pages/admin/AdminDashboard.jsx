@@ -192,6 +192,24 @@ export const AdminDashboard = () => {
             </h3>
             <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
               <Link
+                to="/admin/team-management"
+                className="p-4 rounded-xl bg-jet-900 hover:bg-jet-850 border border-jet-700/60 hover:border-cerulean-500/50 transition-all group shadow-card-dark flex flex-col justify-between"
+              >
+                <div className="flex items-center justify-between mb-2">
+                  <div className="p-2.5 rounded-lg bg-cerulean-950/60 text-cerulean-400 border border-cerulean-500/30">
+                    <Users className="w-4 h-4" />
+                  </div>
+                  <ArrowRight className="w-4 h-4 text-slate-500 group-hover:text-cerulean-400 transition-colors" />
+                </div>
+                <div>
+                  <h4 className="text-xs sm:text-sm font-bold text-white group-hover:text-cerulean-300 transition-colors">
+                    Team Management
+                  </h4>
+                  <p className="text-[11px] text-slate-400 mt-0.5">Upload Excel mappings & view shared papers</p>
+                </div>
+              </Link>
+
+              <Link
                 to="/admin/paper-tracking"
                 className="p-4 rounded-xl bg-jet-900 hover:bg-jet-850 border border-jet-700/60 hover:border-cerulean-500/50 transition-all group shadow-card-dark flex flex-col justify-between"
               >

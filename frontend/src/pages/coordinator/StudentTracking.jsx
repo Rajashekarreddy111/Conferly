@@ -12,6 +12,7 @@ import {
   Eye,
   ExternalLink,
   AlertCircle,
+  Users,
 } from 'lucide-react';
 import { DashboardLayout } from '../../components/layout/DashboardLayout';
 import { Badge } from '../../components/common/Badge';
@@ -57,6 +58,7 @@ export const StudentTracking = () => {
   };
 
   const student = result?.student;
+  const team = result?.team;
   const conferences = result?.conferences || [];
 
   const appliedList = conferences.filter((c) => c.appliedStatus === 'Applied');
@@ -122,9 +124,14 @@ export const StudentTracking = () => {
                     {student.name.charAt(0)}
                   </div>
                   <div>
-                    <div className="flex items-center gap-2.5">
+                    <div className="flex items-center gap-2.5 flex-wrap">
                       <h3 className="text-lg sm:text-xl font-extrabold text-white">{student.name}</h3>
                       <Badge status={student.status} />
+                      {team?.teamName && (
+                        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-bold bg-cerulean-950/70 text-cerulean-300 border border-cerulean-500/40">
+                          <Users className="w-3 h-3" /> Team {team.teamName}
+                        </span>
+                      )}
                     </div>
                     <div className="flex flex-wrap items-center gap-3 text-xs text-slate-400 mt-1 font-mono">
                       <span>Roll: <strong className="text-cerulean-400 font-bold">{student.rollNumber}</strong></span>
@@ -132,6 +139,12 @@ export const StudentTracking = () => {
                       <span>Section: <strong className="text-white">{student.section}</strong></span>
                       <span>•</span>
                       <span>Year: <strong className="text-white">{student.academicYear}</strong></span>
+                      {team?.memberRolls?.length > 0 && (
+                        <>
+                          <span>•</span>
+                          <span>Teammates: <strong className="text-slate-200">{team.memberRolls.join(', ')}</strong></span>
+                        </>
+                      )}
                     </div>
                   </div>
                 </div>

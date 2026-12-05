@@ -42,6 +42,7 @@ const BasePaperTitle = lazyPage(() => import('./pages/student/BasePaperTitle'), 
 // Shared Paper Management Pages
 const PaperTitleTracking = lazyPage(() => import('./pages/coordinator/PaperTitleTracking'), 'PaperTitleTracking');
 const FindRelatedPapers = lazyPage(() => import('./pages/coordinator/FindRelatedPapers'), 'FindRelatedPapers');
+const TeamManagement = lazyPage(() => import('./pages/shared/TeamManagement'), 'TeamManagement');
 
 import { LoadingSpinner } from './components/common/LoadingSpinner';
 
@@ -218,6 +219,14 @@ function App() {
                 </ProtectedRoute>
               }
             />
+            <Route
+              path="/admin/team-management"
+              element={
+                <ProtectedRoute allowedRoles={['admin']}>
+                  <TeamManagement />
+                </ProtectedRoute>
+              }
+            />
 
             {/* 2. Coordinator Routes */}
             <Route
@@ -284,6 +293,14 @@ function App() {
                 </ProtectedRoute>
               }
             />
+            <Route
+              path="/coordinator/team-management"
+              element={
+                <ProtectedRoute allowedRoles={['coordinator']}>
+                  <TeamManagement />
+                </ProtectedRoute>
+              }
+            />
 
             {/* 3. Student Routes */}
             <Route
@@ -291,6 +308,14 @@ function App() {
               element={
                 <ProtectedRoute allowedRoles={['student']}>
                   <StudentDashboard />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/student/team-management"
+              element={
+                <ProtectedRoute allowedRoles={['student']}>
+                  <TeamManagement />
                 </ProtectedRoute>
               }
             />

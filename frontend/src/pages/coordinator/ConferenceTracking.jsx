@@ -10,7 +10,6 @@ import {
   Eye,
   Search,
   AlertCircle,
-  Phone,
 } from 'lucide-react';
 import { DashboardLayout } from '../../components/layout/DashboardLayout';
 import { DataTable } from '../../components/common/DataTable';
@@ -36,8 +35,7 @@ export const ConferenceTracking = () => {
   // Proof screenshot viewer modal
   const [proofModal, setProofModal] = useState({
     isOpen: false,
-    studentName: '',
-    rollNumber: '',
+    teamName: '',
     proofUrl: '',
   });
 
@@ -91,54 +89,62 @@ export const ConferenceTracking = () => {
     };
   }, [selectedConferenceId]);
 
+  const teamRows = trackingData?.teams || [];
+
   const handleExportRoster = () => {
-    if (!trackingData || !trackingData.students) return;
-    const rows = trackingData.students.map((s, idx) => ({
+    if (!trackingData || !teamRows) return;
+    const rows = teamRows.map((t, idx) => ({
       'S.No': idx + 1,
-      'Roll Number': s.rollNumber,
-      'Student Name': s.name,
-      'Phone Number': s.phoneNumber,
-      'Email ID': s.email,
-      'Section': s.section,
-      'Academic Year': s.academicYear,
-      'Application Status': s.status,
-      'Submission Date': s.appliedAt ? formatDate(s.appliedAt) : 'N/A',
+      'Team Name': t.teamName || 'Unnamed Team',
+      'Section': t.section || 'N/A',
+      'Academic Year': t.academicYear || 'N/A',
+      'Application Status': t.status,
+      'Submission Date': t.appliedAt ? formatDate(t.appliedAt) : 'N/A',
     }));
     exportToExcel(
       rows,
-      `${trackingData.conference.shortName}_participation_roster.xlsx`,
-      'Students'
+      `${trackingData.conference.shortName}_team_participation_roster.xlsx`,
+      'Teams'
     );
-    toast.success('Student roster exported to Excel.');
+    toast.success('Team roster exported to Excel.');
   };
 
-  const displayedStudents = (trackingData?.students || []).filter((s) => {
+  const displayedTeams = teamRows.filter((t) => {
     if (filterStatus === 'ALL') return true;
-    return s.status === filterStatus;
+    return t.status === filterStatus;
   });
+
+  const eligibleTeamsCount = trackingData?.eligibleTeamsCount ?? teamRows.length;
+  const appliedTeamsCount =
+    trackingData?.appliedTeamsCount ?? teamRows.filter((t) => t.status === 'Applied').length;
+  const pendingTeamsCount =
+    trackingData?.pendingTeamsCount ?? teamRows.filter((t) => t.status === 'Pending').length;
+  const expiredTeamsCount =
+    trackingData?.expiredNotAppliedTeamsCount ??
+    teamRows.filter((t) => t.status === 'Expired Not Applied').length;
+  const teamCompletionPercentage =
+    trackingData?.teamCompletionPercentage ??
+    (eligibleTeamsCount > 0 ? Math.round((appliedTeamsCount / eligibleTeamsCount) * 1000) / 10 : 0);
 
   const columns = [
     {
       label: 'S.No',
       key: 'sno',
       width: 'w-14',
-      render: (row, idx) => <span className="text-slate-400 font-mono text-xs">{idx + 1}</span>,
-    },
-    {
-      label: 'Roll Number',
-      key: 'rollNumber',
-      sortable: true,
-      render: (row) => (
-        <span className="font-mono font-bold text-cerulean-400 bg-jet-800 px-2 py-0.5 rounded border border-jet-600">
-          {row.rollNumber}
-        </span>
+      render: (row, idx) => (
+        <span className="text-slate-400 font-mono text-xs">{row.serialNumber || idx + 1}</span>
       ),
     },
     {
-      label: 'Student Name',
-      key: 'name',
+      label: 'Team Name',
+      key: 'teamName',
       sortable: true,
-      render: (row) => <span className="font-semibold text-white">{row.name}</span>,
+      render: (row) => (
+        <span className="inline-flex items-center gap-1.5 font-bold text-cerulean-300 bg-cerulean-950/60 px-2.5 py-1 rounded-lg border border-cerulean-500/30 text-xs sm:text-sm">
+          <Users className="w-3.5 h-3.5 text-cerulean-400" />
+          {row.teamName}
+        </span>
+      ),
     },
     {
       label: 'Section & Year',
@@ -146,39 +152,24 @@ export const ConferenceTracking = () => {
       sortable: true,
       render: (row) => (
         <span className="text-xs text-slate-300">
-          {row.section} ({row.academicYear})
+          {row.section || 'N/A'} {row.academicYear ? `(${row.academicYear})` : ''}
         </span>
       ),
-    },
-    {
-      label: 'Phone Number',
-      key: 'phoneNumber',
-      render: (row) => <span className="text-xs text-slate-400 font-mono">{row.phoneNumber || 'N/A'}</span>,
-    },
-    {
-      label: 'Call Action',
-      key: 'call',
-      render: (row) => {
-        if (!row.phoneNumber) {
-          return <span className="text-slate-500 text-xs italic">No Phone</span>;
-        }
-        return (
-          <a
-            href={`tel:${row.phoneNumber}`}
-            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-950/60 hover:bg-emerald-900/60 text-emerald-300 border border-emerald-500/40 text-xs font-semibold transition-colors shadow-sm"
-            title={`Call ${row.name} (${row.phoneNumber})`}
-          >
-            <Phone className="w-3.5 h-3.5" />
-            <span>Call</span>
-          </a>
-        );
-      },
     },
     {
       label: 'Status',
       key: 'status',
       sortable: true,
       render: (row) => <Badge status={row.status} />,
+    },
+    {
+      label: 'Submission Date',
+      key: 'appliedAt',
+      render: (row) => (
+        <span className="text-xs text-slate-300 font-mono">
+          {row.appliedAt ? formatDate(row.appliedAt) : '—'}
+        </span>
+      ),
     },
     {
       label: 'Verified Proof',
@@ -191,8 +182,7 @@ export const ConferenceTracking = () => {
               onClick={() =>
                 setProofModal({
                   isOpen: true,
-                  studentName: row.name,
-                  rollNumber: row.rollNumber,
+                  teamName: row.teamName,
                   proofUrl: row.screenshotProof,
                 })
               }
@@ -211,7 +201,7 @@ export const ConferenceTracking = () => {
   return (
     <DashboardLayout
       title="Conference Participation Tracking"
-      subtitle="Monitor student submission proofs, completion rates, and follow up with unapplied students"
+      subtitle="Monitor team submission proofs, completion rates, and follow up on pending conferences"
     >
       <div className="space-y-6">
         {/* Conference Selector Header */}
@@ -236,27 +226,27 @@ export const ConferenceTracking = () => {
           <div className="flex items-center gap-2 shrink-0">
             <button
               onClick={handleExportRoster}
-              disabled={!trackingData}
+              disabled={!trackingData || teamRows.length === 0}
               className="px-4 py-2.5 rounded-xl bg-jet-850 hover:bg-jet-800 text-emerald-400 border border-emerald-500/40 text-xs sm:text-sm font-semibold flex items-center gap-2 transition-all shadow-card-dark disabled:opacity-50"
             >
               <Download className="w-4 h-4" />
-              Export Roster (Excel)
+              Export Team Roster (Excel)
             </button>
           </div>
         </div>
 
         {/* Tracking Metrics Banner */}
         {loadingTracking ? (
-          <LoadingSpinner text="Computing cohort submission metrics..." />
+          <LoadingSpinner text="Computing team submission metrics..." />
         ) : trackingData ? (
           <div className="space-y-6">
             <div className="grid grid-cols-2 lg:grid-cols-5 gap-3 sm:gap-4">
               <div className="p-4 rounded-2xl bg-jet-900 border border-jet-700/60 shadow-card-dark">
                 <span className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider block">
-                  Eligible Students
+                  Eligible Teams
                 </span>
                 <p className="text-2xl sm:text-3xl font-extrabold text-white mt-1">
-                  {trackingData.eligibleCount}
+                  {eligibleTeamsCount}
                 </p>
               </div>
 
@@ -265,7 +255,7 @@ export const ConferenceTracking = () => {
                   Applied (Verified)
                 </span>
                 <p className="text-2xl sm:text-3xl font-extrabold text-emerald-300 mt-1">
-                  {trackingData.appliedCount}
+                  {appliedTeamsCount}
                 </p>
               </div>
 
@@ -274,7 +264,7 @@ export const ConferenceTracking = () => {
                   Pending (Active)
                 </span>
                 <p className="text-2xl sm:text-3xl font-extrabold text-amber-300 mt-1">
-                  {trackingData.pendingCount}
+                  {pendingTeamsCount}
                 </p>
               </div>
 
@@ -283,7 +273,7 @@ export const ConferenceTracking = () => {
                   Expired Not Applied
                 </span>
                 <p className="text-2xl sm:text-3xl font-extrabold text-neonrose-300 mt-1">
-                  {trackingData.expiredNotAppliedCount}
+                  {expiredTeamsCount}
                 </p>
               </div>
 
@@ -292,7 +282,7 @@ export const ConferenceTracking = () => {
                   Completion %
                 </span>
                 <p className="text-2xl sm:text-3xl font-extrabold text-cerulean-300 mt-1">
-                  {trackingData.completionPercentage}%
+                  {teamCompletionPercentage}%
                 </p>
               </div>
             </div>
@@ -300,7 +290,7 @@ export const ConferenceTracking = () => {
             {/* Status Filter Tabs */}
             <div className="flex flex-col sm:flex-row sm:items-center justify-between p-3.5 rounded-xl bg-jet-900 border border-jet-700/60 gap-3">
               <div className="flex flex-wrap items-center gap-1.5">
-                <span className="text-xs text-slate-300 font-semibold mr-1">Filter Roster:</span>
+                <span className="text-xs text-slate-300 font-semibold mr-1">Filter Teams:</span>
                 <button
                   type="button"
                   onClick={() => setFilterStatus('ALL')}
@@ -310,7 +300,7 @@ export const ConferenceTracking = () => {
                       : 'bg-jet-800 text-slate-300 hover:text-white border border-jet-700'
                   }`}
                 >
-                  All ({trackingData.eligibleCount})
+                  All ({eligibleTeamsCount})
                 </button>
                 <button
                   type="button"
@@ -321,7 +311,7 @@ export const ConferenceTracking = () => {
                       : 'bg-jet-800 text-emerald-400 hover:text-emerald-300 border border-jet-700'
                   }`}
                 >
-                  Applied ({trackingData.appliedCount})
+                  Applied ({appliedTeamsCount})
                 </button>
                 <button
                   type="button"
@@ -332,7 +322,7 @@ export const ConferenceTracking = () => {
                       : 'bg-jet-800 text-amber-400 hover:text-amber-300 border border-jet-700'
                   }`}
                 >
-                  Pending ({trackingData.pendingCount})
+                  Pending ({pendingTeamsCount})
                 </button>
                 <button
                   type="button"
@@ -343,22 +333,22 @@ export const ConferenceTracking = () => {
                       : 'bg-jet-800 text-neonrose-400 hover:text-neonrose-300 border border-jet-700'
                   }`}
                 >
-                  Expired Not Applied ({trackingData.expiredNotAppliedCount})
+                  Expired Not Applied ({expiredTeamsCount})
                 </button>
               </div>
 
               <span className="text-xs text-slate-400">
-                Displaying <strong className="text-white">{displayedStudents.length}</strong> of{' '}
-                {trackingData.eligibleCount} students
+                Displaying <strong className="text-white">{displayedTeams.length}</strong> of{' '}
+                {eligibleTeamsCount} teams
               </span>
             </div>
 
-            {/* Student Roster Table */}
+            {/* Team Roster Table */}
             <DataTable
               columns={columns}
-              data={displayedStudents}
-              searchKey="rollNumber"
-              searchPlaceholder="Filter student by roll number, name, or phone..."
+              data={displayedTeams}
+              searchKey="teamName"
+              searchPlaceholder="Search by team name or section..."
             />
           </div>
         ) : null}
@@ -367,8 +357,8 @@ export const ConferenceTracking = () => {
       {/* Proof Screenshot Viewer Modal */}
       <Modal
         isOpen={proofModal.isOpen}
-        onClose={() => setProofModal({ isOpen: false, studentName: '', rollNumber: '', proofUrl: '' })}
-        title={`Submission Proof: ${proofModal.studentName} (${proofModal.rollNumber})`}
+        onClose={() => setProofModal({ isOpen: false, teamName: '', proofUrl: '' })}
+        title={`Submission Proof: Team ${proofModal.teamName}`}
         maxWidth="max-w-2xl"
       >
         <div className="space-y-4">

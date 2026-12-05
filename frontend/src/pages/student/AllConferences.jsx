@@ -7,6 +7,7 @@ import {
   CheckCircle2,
   Clock,
   Filter,
+  Users,
 } from 'lucide-react';
 import { DashboardLayout } from '../../components/layout/DashboardLayout';
 import { DataTable } from '../../components/common/DataTable';
@@ -43,18 +44,24 @@ export const AllConferences = () => {
         applicationsApi.getStudentApplications(user?.id, user?.rollNumber),
       ]);
 
-      // Deduplicate eligible conferences (global, matching student section, or matching student roll number)
+      // Deduplicate eligible conferences (global, section, team, or legacy student target)
       const seen = new Set();
       const eligible = [];
       for (const c of (allConfs || [])) {
         if (!c || !c.id || seen.has(c.id)) continue;
         const matchesSection = Array.isArray(c.targetSections) && c.targetSections.includes(user?.section);
+        const matchesTeam = Array.isArray(c.targetTeams) && user?.teamId && (
+          c.targetTeams.includes(user.teamId) || c.targetTeams.includes(user.teamName)
+        );
         const matchesStudent = Array.isArray(c.targetStudents) && (
           c.targetStudents.includes(user?.rollNumber) || 
           c.targetStudents.includes(user?.id)
         );
-        const isGlobal = c.scope === 'global' || !c.targetSections || c.targetSections.length === 0;
-        if (isGlobal || matchesSection || matchesStudent) {
+        const hasTargets =
+          (Array.isArray(c.targetSections) && c.targetSections.length > 0) ||
+          (Array.isArray(c.targetTeams) && c.targetTeams.length > 0);
+        const isGlobal = c.scope === 'global' || !hasTargets;
+        if (isGlobal || matchesSection || matchesTeam || matchesStudent) {
           seen.add(c.id);
           eligible.push(c);
         }
@@ -225,7 +232,7 @@ export const AllConferences = () => {
           return (
             <span className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-emerald-950/40 text-emerald-300 border border-emerald-500/30 text-xs font-semibold">
               <CheckCircle2 className="w-4 h-4 text-emerald-400" />
-              Applied
+              Applied{row.appliedRecord?.teamName ? ` (${row.appliedRecord.teamName})` : ''}
             </span>
           );
         }
@@ -264,6 +271,28 @@ export const AllConferences = () => {
       subtitle="Institutional and section-specific conference opportunities. Complete application and submit proof."
     >
       <div className="space-y-6">
+        {(user?.teamName || applications.some((a) => a.teamName)) && (
+          <div className="p-3.5 rounded-2xl bg-cerulean-950/30 border border-cerulean-500/30 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5 text-xs text-cerulean-100">
+              <Users className="w-4 h-4 text-cerulean-400 shrink-0" />
+              <span>
+                Team Mode Active:{' '}
+                <strong className="text-white">
+                  {user?.teamName || applications.find((a) => a.teamName)?.teamName}
+                </strong>
+                {Array.isArray(user?.teamMemberRolls) && user.teamMemberRolls.length > 0 && (
+                  <span className="text-slate-300 ml-1.5 font-mono">
+                    ({user.teamMemberRolls.join(', ')})
+                  </span>
+                )}
+              </span>
+            </div>
+            <span className="text-[11px] text-slate-300">
+              Conference applications and submission proofs are shared across your entire team.
+            </span>
+          </div>
+        )}
+
         {/* Top Filter Bar with 4 Status Options */}
         <div className="p-3 sm:p-4 rounded-2xl bg-jet-900 border border-jet-700/60 shadow-card-dark flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">

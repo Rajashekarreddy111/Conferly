@@ -13,6 +13,7 @@ import {
   Clock,
   Sparkles,
   Loader2,
+  Users,
 } from 'lucide-react';
 import { DashboardLayout } from '../../components/layout/DashboardLayout';
 import { DataTable } from '../../components/common/DataTable';
@@ -21,13 +22,15 @@ import { Modal } from '../../components/common/Modal';
 import { ExcelUploadModal } from '../../components/common/ExcelUploadModal';
 import { conferencesApi } from '../../api/conferencesApi';
 import { sectionsApi } from '../../api/sectionsApi';
+import { teamsApi } from '../../api/teamsApi';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
-import { formatDateTime, getTimeRemaining } from '../../utils/dateUtils';
+import { formatDate, formatDateTime, getTimeRemaining } from '../../utils/dateUtils';
 
 export const ManageConferencesAdmin = ({ isCoordinator = false }) => {
   const [conferences, setConferences] = useState([]);
   const [sections, setSections] = useState([]);
+  const [teams, setTeams] = useState([]);
   const [loading, setLoading] = useState(true);
   const [filterStatus, setFilterStatus] = useState('ALL');
 
@@ -41,6 +44,7 @@ export const ManageConferencesAdmin = ({ isCoordinator = false }) => {
     deadline: '',
     scope: isCoordinator ? 'targeted' : 'global',
     targetSections: [],
+    targetTeams: [],
   });
 
   // Duplicate Warning Modal
@@ -60,15 +64,17 @@ export const ManageConferencesAdmin = ({ isCoordinator = false }) => {
   const loadData = async () => {
     setLoading(true);
     try {
-      const [confList, secList] = await Promise.all([
+      const [confList, secList, teamList] = await Promise.all([
         conferencesApi.getConferences(
           isCoordinator ? 'coordinator' : 'admin',
           user?.assignedSections
         ),
         sectionsApi.getSections(),
+        teamsApi.getTeams().catch(() => []),
       ]);
       setConferences(confList || []);
       setSections(secList || []);
+      setTeams(teamList || []);
     } catch {
       toast.error('Failed to load conference listings.');
     } finally {
@@ -94,6 +100,7 @@ export const ManageConferencesAdmin = ({ isCoordinator = false }) => {
       deadline: defaultDate,
       scope: isCoordinator ? 'targeted' : 'global',
       targetSections: user?.assignedSections || [],
+      targetTeams: [],
     });
     setModalOpen(true);
   };
@@ -107,6 +114,7 @@ export const ManageConferencesAdmin = ({ isCoordinator = false }) => {
       deadline: conf.deadline ? conf.deadline.split('T')[0] : '',
       scope: conf.scope || 'global',
       targetSections: conf.targetSections || [],
+      targetTeams: conf.targetTeams || [],
     });
     setModalOpen(true);
   };
@@ -118,6 +126,16 @@ export const ManageConferencesAdmin = ({ isCoordinator = false }) => {
         return { ...prev, targetSections: prev.targetSections.filter((s) => s !== secName) };
       }
       return { ...prev, targetSections: [...prev.targetSections, secName] };
+    });
+  };
+
+  const handleToggleTeamTarget = (teamId) => {
+    setFormData((prev) => {
+      const exists = prev.targetTeams.includes(teamId);
+      if (exists) {
+        return { ...prev, targetTeams: prev.targetTeams.filter((t) => t !== teamId) };
+      }
+      return { ...prev, targetTeams: [...prev.targetTeams, teamId] };
     });
   };
 
@@ -256,6 +274,49 @@ export const ManageConferencesAdmin = ({ isCoordinator = false }) => {
             >
               {rem.text}
             </span>
+          </div>
+        );
+      },
+    },
+    {
+      label: 'Teams',
+      key: 'appliedTeams',
+      render: (row) => {
+        const applied = row.appliedTeams || [];
+        const targeted = row.targetTeamNames || [];
+        return (
+          <div className="space-y-1 max-w-[200px]">
+            {applied.length > 0 ? (
+              <div className="flex flex-wrap gap-1">
+                {applied.map((tName) => (
+                  <span
+                    key={`app-${tName}`}
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-950/60 text-emerald-300 border border-emerald-500/30 text-[10px] font-bold"
+                  >
+                    {tName}
+                  </span>
+                ))}
+              </div>
+            ) : targeted.length > 0 ? (
+              <div className="flex flex-wrap gap-1">
+                {targeted.map((tName) => (
+                  <span
+                    key={`tgt-${tName}`}
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-cerulean-950/60 text-cerulean-300 border border-cerulean-500/30 text-[10px] font-bold"
+                  >
+                    {tName}
+                  </span>
+                ))}
+              </div>
+            ) : (
+              <span className="text-[11px] text-slate-400">
+                {row.scope === 'global'
+                  ? 'All Teams'
+                  : (row.targetSections || []).length > 0
+                  ? `Sections: ${row.targetSections.join(', ')}`
+                  : 'All Teams'}
+              </span>
+            )}
           </div>
         );
       },
@@ -462,37 +523,67 @@ export const ManageConferencesAdmin = ({ isCoordinator = false }) => {
                     onChange={() => setFormData({ ...formData, scope: 'targeted' })}
                     className="text-cerulean-600 focus:ring-cerulean-500"
                   />
-                  <span>Target Specific Sections</span>
+                  <span>Target Specific Sections / Teams</span>
                 </label>
               </div>
             ) : (
               <p className="text-xs text-slate-400">
-                Coordinators can target authorized sections:
+                Coordinators can target authorized sections and mapped teams:
               </p>
             )}
 
             {(formData.scope === 'targeted' || isCoordinator) && (
-              <div className="mt-3 p-3 bg-jet-850 rounded-xl border border-jet-700 max-h-36 overflow-y-auto">
-                <p className="text-[11px] text-slate-400 mb-2 font-medium">Select eligible sections:</p>
-                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-                  {sections.map((sec) => {
-                    const isSelected = formData.targetSections.includes(sec.sectionName);
-                    return (
-                      <button
-                        type="button"
-                        key={sec.id}
-                        onClick={() => handleToggleSectionTarget(sec.sectionName)}
-                        className={`p-2 rounded-lg text-xs font-semibold text-left border transition-all ${
-                          isSelected
-                            ? 'bg-cerulean-600/20 text-cerulean-300 border-cerulean-500'
-                            : 'bg-jet-800 text-slate-400 border-jet-600 hover:text-white'
-                        }`}
-                      >
-                        {sec.sectionName}
-                      </button>
-                    );
-                  })}
+              <div className="mt-3 space-y-3">
+                <div className="p-3 bg-jet-850 rounded-xl border border-jet-700 max-h-32 overflow-y-auto">
+                  <p className="text-[11px] text-slate-400 mb-2 font-medium">Select eligible sections:</p>
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                    {sections.map((sec) => {
+                      const isSelected = formData.targetSections.includes(sec.sectionName);
+                      return (
+                        <button
+                          type="button"
+                          key={sec.id}
+                          onClick={() => handleToggleSectionTarget(sec.sectionName)}
+                          className={`p-2 rounded-lg text-xs font-semibold text-left border transition-all ${
+                            isSelected
+                              ? 'bg-cerulean-600/20 text-cerulean-300 border-cerulean-500'
+                              : 'bg-jet-800 text-slate-400 border-jet-600 hover:text-white'
+                          }`}
+                        >
+                          {sec.sectionName}
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
+
+                {teams.length > 0 && (
+                  <div className="p-3 bg-jet-850 rounded-xl border border-jet-700 max-h-36 overflow-y-auto">
+                    <p className="text-[11px] text-slate-400 mb-2 font-medium flex items-center gap-1.5">
+                      <Users className="w-3.5 h-3.5 text-cerulean-400" />
+                      Target Specific Teams (Team Name):
+                    </p>
+                    <div className="flex flex-wrap gap-1.5">
+                      {teams.map((tm) => {
+                        const isSelected = formData.targetTeams.includes(tm.teamId);
+                        return (
+                          <button
+                            type="button"
+                            key={tm.teamId}
+                            onClick={() => handleToggleTeamTarget(tm.teamId)}
+                            className={`px-2.5 py-1 rounded-lg text-xs font-semibold border transition-all ${
+                              isSelected
+                                ? 'bg-cerulean-600/25 text-cerulean-300 border-cerulean-500'
+                                : 'bg-jet-800 text-slate-400 border-jet-600 hover:text-white'
+                            }`}
+                          >
+                            {tm.teamName}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
               </div>
             )}
           </div>
