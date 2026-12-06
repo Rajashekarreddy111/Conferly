@@ -51,7 +51,25 @@ try {
     npx cap sync android
     if ($LASTEXITCODE -ne 0) { throw "Capacitor sync failed." }
 
-    Push-Location $androidDir
+    # Mirror android project & Capacitor plugin dirs outside OneDrive so Gradle never hits OneDrive reparse attributes
+    $stageRoot = Join-Path $env:LOCALAPPDATA "ConferlyAndroidBuild"
+    $stageAndroidDir = Join-Path $stageRoot "android"
+    if (Test-Path $stageRoot) {
+        Remove-Item -Recurse -Force $stageRoot
+    }
+    robocopy $androidDir $stageAndroidDir /MIR /XD ".gradle" "build" "app\build" /NFL /NDL /NJH /NJS /NC /NS /NP | Out-Null
+    if ($LASTEXITCODE -ge 8) { throw "Failed to stage Android directory for Gradle build." }
+
+    foreach ($pkg in @("android", "app")) {
+        $srcPkg = Join-Path $frontendDir "node_modules\@capacitor\$pkg"
+        if (Test-Path $srcPkg) {
+            $dstPkg = Join-Path $stageRoot "node_modules\@capacitor\$pkg"
+            robocopy $srcPkg $dstPkg /MIR /XD "build" /NFL /NDL /NJH /NJS /NC /NS /NP | Out-Null
+            if ($LASTEXITCODE -ge 8) { throw "Failed to stage Capacitor package '$pkg' for Gradle build." }
+        }
+    }
+
+    Push-Location $stageAndroidDir
     try {
         & .\gradlew.bat assembleDebug --no-daemon
         if ($LASTEXITCODE -ne 0) { throw "Gradle APK build failed." }
@@ -59,7 +77,7 @@ try {
         Pop-Location
     }
 
-    $apkSrc = Join-Path $androidDir "app\build\outputs\apk\debug\app-debug.apk"
+    $apkSrc = Join-Path $stageAndroidDir "app\build\outputs\apk\debug\app-debug.apk"
     if (-not (Test-Path $apkSrc)) {
         throw "Expected APK not found at $apkSrc"
     }

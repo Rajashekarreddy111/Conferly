@@ -19,20 +19,21 @@ import { DashboardLayout } from '../../components/layout/DashboardLayout';
 import { StatCard } from '../../components/common/StatCard';
 import { Badge } from '../../components/common/Badge';
 import { LoadingSpinner } from '../../components/common/LoadingSpinner';
-import { studentsApi } from '../../api/studentsApi';
 import { conferencesApi } from '../../api/conferencesApi';
 import { applicationsApi } from '../../api/applicationsApi';
 import { notificationsApi } from '../../api/notificationsApi';
+import { teamsApi } from '../../api/teamsApi';
 import { useAuth } from '../../context/AuthContext';
 import { formatDate, getTimeRemaining } from '../../utils/dateUtils';
 
 export const CoordinatorDashboard = () => {
   const { user } = useAuth();
   const [stats, setStats] = useState({
-    totalStudents: 0,
+    totalTeams: 0,
+    teamsWithPaper: 0,
     totalConferences: 0,
-    appliedCount: 0,
-    notAppliedCount: 0,
+    appliedTeamsCount: 0,
+    pendingTeamsCount: 0,
   });
   const [urgentConferences, setUrgentConferences] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -43,26 +44,40 @@ export const CoordinatorDashboard = () => {
     setError('');
     try {
       const coordSections = user?.assignedSections || [];
-      const [students, conferences, applications, alerts] = await Promise.all([
-        studentsApi.getStudents('coordinator', coordSections),
+      const [teams, conferences, applications, alerts] = await Promise.all([
+        teamsApi.getTeams().catch(() => []),
         conferencesApi.getConferences('coordinator', coordSections),
         applicationsApi.getApplications(),
         notificationsApi.getDeadlineNotifications(user),
       ]);
 
-      const stuList = Array.isArray(students) ? students : [];
+      const teamList = Array.isArray(teams) ? teams : [];
       const confList = Array.isArray(conferences) ? conferences : [];
       const appList = Array.isArray(applications) ? applications : [];
 
-      const studentRolls = new Set(stuList.map((s) => s.rollNumber));
-      const coordApps = appList.filter((a) => studentRolls.has(a.rollNumber));
-      const appliedStudentCount = new Set(coordApps.map((a) => a.rollNumber)).size;
+      const appliedTeamIds = new Set();
+      const appliedRolls = new Set();
+      appList.forEach((a) => {
+        if (a.teamId) appliedTeamIds.add(a.teamId);
+        if (a.rollNumber) appliedRolls.add(String(a.rollNumber).trim().toUpperCase());
+      });
+
+      let appliedTeamsCount = 0;
+      let teamsWithPaper = 0;
+      teamList.forEach((t) => {
+        if (t.hasBasePaper) teamsWithPaper += 1;
+        const rolls = (t.memberRolls || []).map((r) => String(r).trim().toUpperCase());
+        const hasApplied =
+          appliedTeamIds.has(t.teamId) || rolls.some((r) => appliedRolls.has(r));
+        if (hasApplied) appliedTeamsCount += 1;
+      });
 
       setStats({
-        totalStudents: stuList.length,
+        totalTeams: teamList.length,
+        teamsWithPaper,
         totalConferences: confList.length,
-        appliedCount: appliedStudentCount,
-        notAppliedCount: Math.max(0, stuList.length - appliedStudentCount),
+        appliedTeamsCount,
+        pendingTeamsCount: Math.max(0, teamList.length - appliedTeamsCount),
       });
       setUrgentConferences(Array.isArray(alerts) ? alerts : []);
     } catch (err) {
@@ -125,33 +140,33 @@ export const CoordinatorDashboard = () => {
             </div>
           )}
 
-          {/* Stat Cards */}
+          {/* Stat Cards (Team Statistics) */}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
             <StatCard
-              title="Assigned Students"
-              value={stats.totalStudents}
-              subtitle="Under your class sections"
-              icon={GraduationCap}
+              title="Assigned Teams"
+              value={stats.totalTeams}
+              subtitle={`${stats.teamsWithPaper} teams with base paper`}
+              icon={Users}
               variant="cerulean"
             />
             <StatCard
               title="Active Conferences"
               value={stats.totalConferences}
-              subtitle="Eligible for your students"
+              subtitle="Eligible for your teams"
               icon={CalendarDays}
               variant="purple"
             />
             <StatCard
-              title="Verified Submissions"
-              value={stats.appliedCount}
-              subtitle="Proofs uploaded"
+              title="Applied Teams"
+              value={stats.appliedTeamsCount}
+              subtitle="Team proofs uploaded"
               icon={CheckCircle2}
               variant="emerald"
             />
             <StatCard
-              title="Pending Application"
-              value={stats.notAppliedCount}
-              subtitle="Needs follow-up"
+              title="Pending Teams"
+              value={stats.pendingTeamsCount}
+              subtitle="Needs team follow-up"
               icon={Clock}
               variant="rose"
             />
@@ -234,7 +249,7 @@ export const CoordinatorDashboard = () => {
                   Conference Tracking
                 </h4>
                 <p className="text-xs text-slate-400 mt-1">
-                  Select a conference to view eligible students, completion %, and filter unapplied
+                  Select a conference to view eligible teams, completion %, and filter unapplied
                 </p>
               </div>
             </Link>
@@ -296,10 +311,10 @@ export const CoordinatorDashboard = () => {
                       </div>
                       <p className="text-xs text-slate-300 mt-0.5">{alert.fullName}</p>
                       <p className="text-xs text-slate-400 mt-1">
-                        Eligible in your scope:{' '}
-                        <strong className="text-white">{alert.eligibleCount}</strong> students |{' '}
-                        Pending submission:{' '}
-                        <strong className="text-neonrose-400">{alert.unappliedCount}</strong>
+                        Eligible teams in your scope:{' '}
+                        <strong className="text-white">{alert.eligibleTeamsCount ?? alert.eligibleCount}</strong> teams |{' '}
+                        Pending teams:{' '}
+                        <strong className="text-neonrose-400">{alert.unappliedTeamsCount ?? alert.unappliedCount}</strong>
                       </p>
                     </div>
 
@@ -307,7 +322,7 @@ export const CoordinatorDashboard = () => {
                       to="/coordinator/conference-tracking"
                       className="px-3.5 py-1.5 rounded-xl bg-cerulean-600 hover:bg-cerulean-500 text-white text-xs font-semibold shadow-glow-cerulean/30 shrink-0 text-center"
                     >
-                      Track Pending Students
+                      Track Pending Teams
                     </Link>
                   </div>
                 ))}

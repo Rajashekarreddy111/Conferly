@@ -51,11 +51,40 @@ async def get_admin_reports(current_user: dict = Depends(require_coordinator_or_
             {"conferenceId": 1, "rollNumber": 1, "studentId": 1, "teamId": 1, "_id": 0},
         ).to_list(None),
         db.team_members.find({}, {"rollNumber": 1, "teamId": 1, "_id": 0}).to_list(None),
-        db.teams.find({}, {"teamId": 1, "teamName": 1, "_id": 0}).to_list(None),
+        db.teams.find({}, {"teamId": 1, "teamName": 1, "section": 1, "sections": 1, "memberRolls": 1, "_id": 0}).to_list(None),
         db.base_papers.find({}, {"teamId": 1, "rollNumber": 1, "_id": 0}).to_list(None),
     )
 
     roll_to_team_id = {normalize_roll(tm.get("rollNumber")): tm.get("teamId") for tm in raw_team_members if tm.get("rollNumber")}
+    teams = []
+    for t in raw_teams:
+        tid = t.get("teamId")
+        if not tid:
+            continue
+        t_secs = set(t.get("sections") or ([t["section"]] if t.get("section") else []))
+        teams.append({
+            "teamId": tid,
+            "teamName": t.get("teamName", ""),
+            "section": t.get("section", ""),
+            "sections": list(t_secs),
+            "memberRolls": [normalize_roll(r) for r in (t.get("memberRolls") or []) if normalize_roll(r)],
+        })
+
+    def is_team_eligible(team: dict, conf: dict) -> bool:
+        if conf.get("scope") == "global":
+            return True
+        target_teams = set(conf.get("targetTeams") or [])
+        if target_teams and (team["teamId"] in target_teams or team["teamName"] in target_teams):
+            return True
+        target_secs = conf.get("_targetSectionsSet") or set(conf.get("targetSections") or [])
+        team_secs = set(team.get("sections") or ([team["section"]] if team.get("section") else []))
+        return bool(target_secs and (team_secs & target_secs))
+
+    def has_team_applied(team: dict, conf: dict) -> bool:
+        c_id = conf["id"]
+        if (c_id, team["teamId"]) in applied_keys:
+            return True
+        return any((c_id, r) in applied_keys for r in team.get("memberRolls", []))
 
     students = [
         {
@@ -116,7 +145,34 @@ async def get_admin_reports(current_user: dict = Depends(require_coordinator_or_
             return True
         return (c_id, student["rollNumber"]) in applied_keys or (c_id, student["id"]) in applied_keys
 
-    # Pre-index students by section and pre-compute conference-student aggregates in a single pass
+    # Pre-index teams and students by section and pre-compute team-based and student-based aggregates
+    teams_by_section = {}
+    section_team_stats = {}
+    team_global_eligible = 0
+    team_global_applied = 0
+    team_global_pending = 0
+    applied_distinct_team_ids = set()
+
+    for t in teams:
+        t_sec = t["section"] or (t["sections"][0] if t["sections"] else "")
+        teams_by_section.setdefault(t_sec, []).append(t)
+        sec_tb = section_team_stats.setdefault(t_sec, [0, 0, 0, 0])
+        for conf in conferences:
+            if is_team_eligible(t, conf):
+                is_expired = conf["_isExpired"]
+                applied = has_team_applied(t, conf)
+                sec_tb[0] += 1
+                team_global_eligible += 1
+                if applied:
+                    sec_tb[1] += 1
+                    team_global_applied += 1
+                    applied_distinct_team_ids.add(t["teamId"])
+                elif is_expired:
+                    sec_tb[3] += 1
+                else:
+                    sec_tb[2] += 1
+                    team_global_pending += 1
+
     students_by_section = {}
     section_stats = {}
     global_eligible = 0
@@ -142,26 +198,23 @@ async def get_admin_reports(current_user: dict = Depends(require_coordinator_or_
                     sec_bucket[2] += 1
                     global_pending += 1
 
-    # --- 1. Conference-Wise Report ---
+    # --- 1. Conference-Wise Report (Team-based + legacy compatible keys) ---
     conference_wise = []
     for idx, conf in enumerate(conferences):
         is_expired = conf["_isExpired"]
-        eligible_students = [s for s in students if is_student_eligible(s, conf)]
-        total_eligible = len(eligible_students)
-
-        applied_count = 0
-        pending_count = 0
-        expired_not_applied_count = 0
-
-        for s in eligible_students:
-            if has_applied(s, conf):
-                applied_count += 1
+        eligible_teams = [t for t in teams if is_team_eligible(t, conf)]
+        t_elig = len(eligible_teams)
+        t_app = 0
+        t_pen = 0
+        t_exp = 0
+        for t in eligible_teams:
+            if has_team_applied(t, conf):
+                t_app += 1
             elif is_expired:
-                expired_not_applied_count += 1
+                t_exp += 1
             else:
-                pending_count += 1
-
-        rate = f"{(applied_count / total_eligible * 100):.1f}%" if total_eligible > 0 else "0%"
+                t_pen += 1
+        t_rate = f"{(t_app / t_elig * 100):.1f}%" if t_elig > 0 else "0%"
 
         conference_wise.append({
             "id": conf["id"],
@@ -170,11 +223,16 @@ async def get_admin_reports(current_user: dict = Depends(require_coordinator_or_
             "shortName": conf["shortName"],
             "status": "Expired" if is_expired else "Active",
             "deadline": conf["deadline"],
-            "eligibleCount": total_eligible,
-            "appliedCount": applied_count,
-            "pendingCount": pending_count,
-            "expiredNotAppliedCount": expired_not_applied_count,
-            "participationRate": rate,
+            "eligibleCount": t_elig,
+            "appliedCount": t_app,
+            "pendingCount": t_pen,
+            "expiredNotAppliedCount": t_exp,
+            "participationRate": t_rate,
+            "eligibleTeamsCount": t_elig,
+            "appliedTeamsCount": t_app,
+            "pendingTeamsCount": t_pen,
+            "expiredNotAppliedTeamsCount": t_exp,
+            "teamParticipationRate": t_rate,
         })
 
     # --- 2. Section-Wise Report ---
@@ -182,8 +240,9 @@ async def get_admin_reports(current_user: dict = Depends(require_coordinator_or_
     for idx, sec in enumerate(sections):
         sec_name = sec["sectionName"]
         enrollment = len(students_by_section.get(sec_name, []))
-        total_eligible_submissions, applied_submissions, pending_submissions, expired_not_applied_submissions = section_stats.get(sec_name, [0, 0, 0, 0])
-        rate = f"{(applied_submissions / total_eligible_submissions * 100):.1f}%" if total_eligible_submissions > 0 else "0%"
+        sec_team_count = len(teams_by_section.get(sec_name, []))
+        t_tot, t_app, t_pen, t_exp = section_team_stats.get(sec_name, [0, 0, 0, 0])
+        t_rate = f"{(t_app / t_tot * 100):.1f}%" if t_tot > 0 else "0%"
 
         section_wise.append({
             "id": sec["id"],
@@ -191,11 +250,12 @@ async def get_admin_reports(current_user: dict = Depends(require_coordinator_or_
             "sectionName": sec_name,
             "academicYear": sec["academicYear"],
             "studentEnrollment": enrollment,
-            "totalEligibleSubmissions": total_eligible_submissions,
-            "appliedSubmissions": applied_submissions,
-            "pendingSubmissions": pending_submissions,
-            "expiredNotAppliedSubmissions": expired_not_applied_submissions,
-            "participationRate": rate,
+            "teamCount": sec_team_count,
+            "totalEligibleSubmissions": t_tot,
+            "appliedSubmissions": t_app,
+            "pendingSubmissions": t_pen,
+            "expiredNotAppliedSubmissions": t_exp,
+            "participationRate": t_rate,
         })
 
     # --- 3. Coordinator-Wise Report ---
@@ -203,6 +263,7 @@ async def get_admin_reports(current_user: dict = Depends(require_coordinator_or_
     for idx, coord in enumerate(coordinators):
         assigned_secs = coord.get("assignedSections") or []
         strength = 0
+        team_strength = 0
         total_eligible_submissions = 0
         applied_submissions = 0
         pending_submissions = 0
@@ -210,7 +271,8 @@ async def get_admin_reports(current_user: dict = Depends(require_coordinator_or_
 
         for sec_name in set(assigned_secs):
             strength += len(students_by_section.get(sec_name, []))
-            sec_tot, sec_app, sec_pen, sec_exp = section_stats.get(sec_name, [0, 0, 0, 0])
+            team_strength += len(teams_by_section.get(sec_name, []))
+            sec_tot, sec_app, sec_pen, sec_exp = section_team_stats.get(sec_name, [0, 0, 0, 0])
             total_eligible_submissions += sec_tot
             applied_submissions += sec_app
             pending_submissions += sec_pen
@@ -225,6 +287,7 @@ async def get_admin_reports(current_user: dict = Depends(require_coordinator_or_
             "email": coord["email"],
             "sections": ", ".join(assigned_secs) if assigned_secs else "None",
             "studentStrength": strength,
+            "teamStrength": team_strength,
             "totalEligibleSubmissions": total_eligible_submissions,
             "appliedSubmissions": applied_submissions,
             "pendingSubmissions": pending_submissions,
@@ -233,6 +296,7 @@ async def get_admin_reports(current_user: dict = Depends(require_coordinator_or_
         })
 
     overall_rate = round((global_applied / global_eligible) * 100) if global_eligible > 0 else 0
+    team_rate = round((team_global_applied / team_global_eligible) * 100) if team_global_eligible > 0 else 0
     paper_team_ids = {p.get("teamId") for p in raw_papers if p.get("teamId")}
 
     return {
@@ -241,11 +305,16 @@ async def get_admin_reports(current_user: dict = Depends(require_coordinator_or_
             "totalCoordinators": len(coordinators),
             "totalSections": len(sections),
             "totalConferences": len(conferences),
-            "totalTeams": len(raw_teams),
+            "totalTeams": len(teams),
             "teamsWithBasePaper": len(paper_team_ids),
+            "totalEligibleTeams": team_global_eligible,
+            "totalAppliedTeams": team_global_applied,
+            "totalPendingTeams": team_global_pending,
+            "appliedTeamCount": len(applied_distinct_team_ids),
+            "teamParticipationRate": team_rate,
             "totalApplied": global_applied,
             "totalNotApplied": global_pending,
-            "overallParticipationRate": overall_rate,
+            "overallParticipationRate": team_rate if teams else overall_rate,
         },
         "conferenceWise": conference_wise,
         "sectionWise": section_wise,

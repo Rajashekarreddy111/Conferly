@@ -47,9 +47,14 @@ export const TeamManagement = () => {
   // Manage Teams State
   const [teams, setTeams] = useState([]);
   const [sections, setSections] = useState([]);
+  const [academicYears, setAcademicYears] = useState([]);
   const [loadingTeams, setLoadingTeams] = useState(isStaff);
   const [searchTerm, setSearchTerm] = useState('');
   const [filterSection, setFilterSection] = useState('ALL');
+  const [filterYear, setFilterYear] = useState('ALL');
+  const [filterTeam, setFilterTeam] = useState('ALL');
+  const [selectedRolls, setSelectedRolls] = useState([]);
+  const [exportingExcel, setExportingExcel] = useState(false);
 
   // Excel Upload & Preview State
   const [selectedFileName, setSelectedFileName] = useState('');
@@ -83,12 +88,14 @@ export const TeamManagement = () => {
     if (!isStaff) return;
     setLoadingTeams(true);
     try {
-      const [teamRows, secRows] = await Promise.all([
+      const [teamRows, secRows, yearRows] = await Promise.all([
         teamsApi.getTeams(),
         sectionsApi.getSections(),
+        sectionsApi.getAcademicYears().catch(() => []),
       ]);
       setTeams(teamRows || []);
       setSections(secRows || []);
+      setAcademicYears(yearRows || []);
     } catch (err) {
       toast.error(err.message || 'Failed to load teams.');
     } finally {
@@ -284,10 +291,47 @@ export const TeamManagement = () => {
     }
   };
 
+  const academicYearOptions = Array.from(
+    new Set([
+      ...(academicYears || []).map((y) => y.year).filter(Boolean),
+      ...teams.flatMap((t) => [
+        ...(t.academicYears || []),
+        t.academicYear,
+        ...(t.members || []).map((m) => m.academicYear),
+      ]).filter(Boolean),
+    ])
+  ).sort();
+
+  const getFilteredMembersForTeam = (team) => {
+    const members = team.members || [];
+    return members.filter((m) => {
+      if (filterSection !== 'ALL' && (m.section || '') !== filterSection) {
+        return false;
+      }
+      if (filterYear !== 'ALL' && (m.academicYear || '') !== filterYear) {
+        return false;
+      }
+      return true;
+    });
+  };
+
   const filteredTeams = teams.filter((t) => {
     if (filterSection !== 'ALL') {
-      const hasSec = (t.sections || []).includes(filterSection) || t.section === filterSection;
+      const hasSec =
+        (t.sections || []).includes(filterSection) ||
+        t.section === filterSection ||
+        (t.members || []).some((m) => (m.section || '') === filterSection);
       if (!hasSec) return false;
+    }
+    if (filterYear !== 'ALL') {
+      const hasYear =
+        (t.academicYears || []).includes(filterYear) ||
+        t.academicYear === filterYear ||
+        (t.members || []).some((m) => (m.academicYear || '') === filterYear);
+      if (!hasYear) return false;
+    }
+    if (filterTeam !== 'ALL' && t.teamId !== filterTeam) {
+      return false;
     }
     if (searchTerm.trim()) {
       const q = searchTerm.trim().toLowerCase();
@@ -295,10 +339,86 @@ export const TeamManagement = () => {
       const matchSerial = String(t.serialNumber || '').toLowerCase().includes(q);
       const matchRoll = (t.memberRolls || []).some((r) => r.toLowerCase().includes(q));
       const matchTitle = String(t.paperTitle || '').toLowerCase().includes(q);
-      if (!matchName && !matchSerial && !matchRoll && !matchTitle) return false;
+      const matchMember = (t.members || []).some(
+        (m) =>
+          String(m.name || '').toLowerCase().includes(q) ||
+          String(m.studentMentor || '').toLowerCase().includes(q) ||
+          String(m.proposedTitle || '').toLowerCase().includes(q)
+      );
+      if (!matchName && !matchSerial && !matchRoll && !matchTitle && !matchMember) return false;
     }
     return true;
   });
+
+  const visibleMemberRolls = Array.from(
+    new Set(
+      filteredTeams.flatMap((t) => {
+        const visibleMembers = getFilteredMembersForTeam(t);
+        if (visibleMembers.length > 0) {
+          return visibleMembers.map((m) => m.rollNumber).filter(Boolean);
+        }
+        return filterSection === 'ALL' && filterYear === 'ALL'
+          ? (t.memberRolls || []).filter(Boolean)
+          : [];
+      })
+    )
+  );
+
+  const selectedSet = new Set(selectedRolls);
+  const allVisibleSelected =
+    visibleMemberRolls.length > 0 && visibleMemberRolls.every((r) => selectedSet.has(r));
+
+  const toggleRollSelection = (rollNumber) => {
+    const clean = String(rollNumber || '').trim().toUpperCase();
+    if (!clean) return;
+    setSelectedRolls((prev) =>
+      prev.includes(clean) ? prev.filter((r) => r !== clean) : [...prev, clean]
+    );
+  };
+
+  const handleToggleSelectAllVisible = () => {
+    if (visibleMemberRolls.length === 0) return;
+    if (allVisibleSelected) {
+      const visSet = new Set(visibleMemberRolls);
+      setSelectedRolls((prev) => prev.filter((r) => !visSet.has(r)));
+    } else {
+      setSelectedRolls((prev) => Array.from(new Set([...prev, ...visibleMemberRolls])));
+    }
+  };
+
+  const handleClearFiltersAndSelection = () => {
+    setSearchTerm('');
+    setFilterSection('ALL');
+    setFilterYear('ALL');
+    setFilterTeam('ALL');
+    setSelectedRolls([]);
+  };
+
+  const handleDownloadExcel = async () => {
+    setExportingExcel(true);
+    try {
+      const { blob, filename } = await teamsApi.exportTeamsExcel({
+        section: filterSection,
+        academicYear: filterYear,
+        teamId: filterTeam,
+        selectedRolls,
+        q: searchTerm,
+      });
+      const url = window.URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = filename || 'Team_Student_Details.xlsx';
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      window.URL.revokeObjectURL(url);
+      toast.success(`Downloaded ${filename || 'Team_Student_Details.xlsx'}`);
+    } catch (err) {
+      toast.error(err.message || 'Failed to download filtered Excel file.');
+    } finally {
+      setExportingExcel(false);
+    }
+  };
 
   const renderTeamInfoView = (teamData) => {
     if (!teamData) return null;
@@ -366,6 +486,42 @@ export const TeamManagement = () => {
                     {m.name || 'Student'}
                   </p>
                   {m.email && <p className="text-[11px] text-slate-400 truncate">{m.email}</p>}
+                  {(m.studentMentor || m.proposedTitle || m.payslipLink) && (
+                    <div className="mt-1.5 space-y-0.5 text-[11px] text-slate-300">
+                      {m.studentMentor && (
+                        <p className="truncate">
+                          <span className="text-slate-500">Mentor:</span> {m.studentMentor}
+                        </p>
+                      )}
+                      {m.proposedTitle && (
+                        <p className="truncate">
+                          <span className="text-slate-500">Proposed Title:</span> {m.proposedTitle}
+                        </p>
+                      )}
+                      {m.payslipLink && (
+                        <a
+                          href={m.payslipLink}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 text-cerulean-400 hover:underline font-medium mr-3"
+                        >
+                          <ExternalLink className="w-3 h-3" />
+                          Payslip Link
+                        </a>
+                      )}
+                      {m.paperLink && (
+                        <a
+                          href={m.paperLink}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 text-emerald-400 hover:underline font-medium"
+                        >
+                          <ExternalLink className="w-3 h-3" />
+                          Paper Link
+                        </a>
+                      )}
+                    </div>
+                  )}
                 </div>
                 <Badge status={m.registered ? (m.status || 'Active') : 'Pending'} />
               </div>
@@ -472,7 +628,8 @@ export const TeamManagement = () => {
           </div>
         </div>
 
-        {/* Tracking Statuses, Payment & History */}
+        {/* Tracking Statuses, Payment & History (Staff Only — Hidden in Student Login) */}
+        {isStaff && (
         <div className="p-5 rounded-2xl bg-jet-900 border border-jet-700/60 space-y-4">
           <div className="flex items-center justify-between">
             <h4 className="text-xs font-bold uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
@@ -537,6 +694,7 @@ export const TeamManagement = () => {
             </div>
           )}
         </div>
+        )}
       </div>
     );
   };
@@ -546,8 +704,8 @@ export const TeamManagement = () => {
       title="Team Management"
       subtitle={
         isStaff
-          ? 'Upload team mapping spreadsheets, resolve existing data conflicts, and manage team-level paper tracking'
-          : 'Look up your assigned team, teammates, shared base paper, conference selection, and live tracking status'
+          ? 'Upload team mapping spreadsheets, resolve existing data conflicts, and view team-level details'
+          : 'Look up your assigned team, teammates, shared base paper, and conference submissions'
       }
     >
       <div className="space-y-6">
@@ -848,30 +1006,125 @@ export const TeamManagement = () => {
 
             {/* Teams Directory Table */}
             <div className="p-5 rounded-2xl bg-jet-900 border border-jet-700/60 shadow-card-dark space-y-4">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div className="relative flex-1 max-w-md">
+              <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+                <div className="relative flex-1 min-w-[220px] max-w-md">
                   <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
                   <input
                     type="text"
                     value={searchTerm}
                     onChange={(e) => setSearchTerm(e.target.value)}
-                    placeholder="Search by Team Name, S.No, Roll Number, or Paper Title..."
+                    placeholder="Search by Team Name, S.No, Roll, Mentor, or Title..."
                     className="w-full pl-10 pr-4 py-2 bg-jet-800 border border-jet-600 rounded-xl text-xs sm:text-sm text-white placeholder-slate-400 focus:outline-none focus:border-cerulean-500"
                   />
                 </div>
 
-                <select
-                  value={filterSection}
-                  onChange={(e) => setFilterSection(e.target.value)}
-                  className="px-3 py-2 bg-jet-800 border border-jet-600 rounded-xl text-xs text-slate-200 focus:outline-none focus:border-cerulean-500"
-                >
-                  <option value="ALL">All Sections</option>
-                  {sections.map((sec) => (
-                    <option key={sec.id} value={sec.sectionName}>
-                      Section {sec.sectionName}
-                    </option>
-                  ))}
-                </select>
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <select
+                    aria-label="Filter by Academic Year"
+                    value={filterYear}
+                    onChange={(e) => setFilterYear(e.target.value)}
+                    className="px-3 py-2 bg-jet-800 border border-jet-600 rounded-xl text-xs text-slate-200 focus:outline-none focus:border-cerulean-500"
+                  >
+                    <option value="ALL">All Academic Years</option>
+                    {academicYearOptions.map((yr) => (
+                      <option key={yr} value={yr}>
+                        {yr}
+                      </option>
+                    ))}
+                  </select>
+
+                  <select
+                    aria-label="Filter by Section"
+                    value={filterSection}
+                    onChange={(e) => setFilterSection(e.target.value)}
+                    className="px-3 py-2 bg-jet-800 border border-jet-600 rounded-xl text-xs text-slate-200 focus:outline-none focus:border-cerulean-500"
+                  >
+                    <option value="ALL">All Sections</option>
+                    {sections.map((sec) => (
+                      <option key={sec.id} value={sec.sectionName}>
+                        Section {sec.sectionName}
+                      </option>
+                    ))}
+                  </select>
+
+                  <select
+                    aria-label="Filter by Team"
+                    value={filterTeam}
+                    onChange={(e) => setFilterTeam(e.target.value)}
+                    className="px-3 py-2 bg-jet-800 border border-jet-600 rounded-xl text-xs text-slate-200 focus:outline-none focus:border-cerulean-500 max-w-[180px]"
+                  >
+                    <option value="ALL">All Teams</option>
+                    {teams.map((tm) => (
+                      <option key={tm.teamId} value={tm.teamId}>
+                        {tm.serialNumber ? `#${tm.serialNumber} ` : ''}{tm.teamName}
+                      </option>
+                    ))}
+                  </select>
+
+                  <button
+                    type="button"
+                    onClick={handleDownloadExcel}
+                    disabled={exportingExcel || loadingTeams}
+                    className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white text-xs font-bold inline-flex items-center gap-1.5 shadow-sm transition-colors cursor-pointer"
+                  >
+                    {exportingExcel ? (
+                      <>
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        Generating Excel...
+                      </>
+                    ) : (
+                      <>
+                        <Download className="w-3.5 h-3.5" />
+                        Download Excel File
+                      </>
+                    )}
+                  </button>
+                </div>
+              </div>
+
+              {/* Selection & Active Filter Bar */}
+              <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-xl bg-jet-950/70 border border-jet-800 text-xs">
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={handleToggleSelectAllVisible}
+                    disabled={visibleMemberRolls.length === 0}
+                    className="px-2.5 py-1 rounded-lg bg-jet-800 hover:bg-jet-750 disabled:opacity-50 text-slate-200 border border-jet-600 font-semibold transition-colors"
+                  >
+                    {allVisibleSelected
+                      ? `Deselect All Visible (${visibleMemberRolls.length})`
+                      : `Select All Visible (${visibleMemberRolls.length})`}
+                  </button>
+                  {selectedRolls.length > 0 && (
+                    <span className="px-2.5 py-1 rounded-lg bg-cerulean-950/60 border border-cerulean-500/40 text-cerulean-300 font-semibold">
+                      {selectedRolls.length} student{selectedRolls.length === 1 ? '' : 's'} selected for Excel export
+                    </span>
+                  )}
+                  {(filterYear !== 'ALL' ||
+                    filterSection !== 'ALL' ||
+                    filterTeam !== 'ALL' ||
+                    searchTerm.trim() !== '' ||
+                    selectedRolls.length > 0) && (
+                    <button
+                      type="button"
+                      onClick={handleClearFiltersAndSelection}
+                      className="px-2.5 py-1 rounded-lg text-slate-400 hover:text-white hover:bg-jet-800 inline-flex items-center gap-1"
+                    >
+                      <X className="w-3 h-3" />
+                      Reset Filters &amp; Selection
+                    </button>
+                  )}
+                </div>
+                <span className="text-[11px] text-slate-400">
+                  Export scope:{' '}
+                  <span className="text-slate-200 font-medium">
+                    {selectedRolls.length > 0
+                      ? `${selectedRolls.length} selected student${selectedRolls.length === 1 ? '' : 's'}`
+                      : filterSection !== 'ALL' || filterYear !== 'ALL' || filterTeam !== 'ALL' || searchTerm.trim()
+                        ? `${filteredTeams.length} filtered team${filteredTeams.length === 1 ? '' : 's'}`
+                        : 'All mapped teams & students'}
+                  </span>
+                </span>
               </div>
 
               {loadingTeams ? (
@@ -879,7 +1132,7 @@ export const TeamManagement = () => {
               ) : filteredTeams.length === 0 ? (
                 <EmptyState
                   title="No teams found"
-                  description="Upload a Team Mapping Excel file above to create and view teams."
+                  description="No teams match the current filters, or upload a Team Mapping Excel file above."
                 />
               ) : (
                 <div className="overflow-x-auto rounded-xl border border-jet-700/60">
@@ -888,33 +1141,91 @@ export const TeamManagement = () => {
                       <tr>
                         <th className="py-3.5 px-4">S.No</th>
                         <th className="py-3.5 px-4">Team Name</th>
-                        <th className="py-3.5 px-4">Team Members</th>
+                        <th className="py-3.5 px-4">Team Members (Select for Export)</th>
                         <th className="py-3.5 px-4">Base Paper &amp; Conference</th>
                         <th className="py-3.5 px-4">Tracking Status</th>
                         <th className="py-3.5 px-4 text-right">Actions</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-jet-800">
-                      {filteredTeams.map((team, idx) => (
+                      {filteredTeams.map((team, idx) => {
+                        const visibleMembers = getFilteredMembersForTeam(team);
+                        const membersToDisplay =
+                          visibleMembers.length > 0
+                            ? visibleMembers
+                            : (team.memberRolls || []).map((r) => ({ rollNumber: r }));
+                        return (
                         <tr key={team.teamId} className="hover:bg-jet-850/50 transition-colors">
-                          <td className="py-3.5 px-4 font-mono text-slate-400">
+                          <td className="py-3.5 px-4 font-mono text-slate-400 align-top">
                             {team.serialNumber || idx + 1}
                           </td>
-                          <td className="py-3.5 px-4">
+                          <td className="py-3.5 px-4 align-top">
                             <span className="font-bold text-white block">{team.teamName}</span>
                             {team.section && (
-                              <span className="text-[11px] text-slate-400">Section {team.section}</span>
+                              <span className="text-[11px] text-slate-400 block">Section {team.section}</span>
+                            )}
+                            {team.academicYear && (
+                              <span className="text-[10px] text-slate-500 block">{team.academicYear}</span>
                             )}
                           </td>
-                          <td className="py-3.5 px-4">
-                            <span className="font-mono font-semibold text-cerulean-400 block">
-                              {(team.memberRolls || []).join(', ')}
-                            </span>
-                            {(team.members || []).some((m) => m.name) && (
-                              <span className="text-[11px] text-slate-400 line-clamp-1">
-                                {team.members.filter((m) => m.name).map((m) => m.name).join(', ')}
-                              </span>
-                            )}
+                          <td className="py-3.5 px-4 align-top">
+                            <div className="space-y-1.5">
+                              {membersToDisplay.map((m) => {
+                                const roll = m.rollNumber;
+                                const isChecked = selectedSet.has(roll);
+                                return (
+                                  <label
+                                    key={roll}
+                                    className="flex items-start gap-2 cursor-pointer group"
+                                  >
+                                    <input
+                                      type="checkbox"
+                                      checked={isChecked}
+                                      onChange={() => toggleRollSelection(roll)}
+                                      className="mt-0.5 rounded border-jet-600 bg-jet-800 text-cerulean-500 focus:ring-cerulean-500"
+                                    />
+                                    <div className="min-w-0">
+                                      <div className="flex flex-wrap items-center gap-1.5">
+                                        <span className="font-mono font-semibold text-cerulean-400 group-hover:text-cerulean-300">
+                                          {roll}
+                                        </span>
+                                        {m.name && (
+                                          <span className="text-[11px] text-slate-300 truncate max-w-[160px]">
+                                            {m.name}
+                                          </span>
+                                        )}
+                                        {m.section && (
+                                          <span className="text-[10px] px-1 py-0.2 rounded bg-jet-800 text-slate-400 border border-jet-700">
+                                            {m.section}
+                                          </span>
+                                        )}
+                                      </div>
+                                      {(m.studentMentor || m.proposedTitle || m.payslipLink) && (
+                                        <div className="flex flex-wrap items-center gap-2 text-[10px] text-slate-400 mt-0.5">
+                                          {m.studentMentor && <span>Mentor: {m.studentMentor}</span>}
+                                          {m.proposedTitle && (
+                                            <span className="truncate max-w-[180px]" title={m.proposedTitle}>
+                                              Proposed: {m.proposedTitle}
+                                            </span>
+                                          )}
+                                          {m.payslipLink && (
+                                            <a
+                                              href={m.payslipLink}
+                                              target="_blank"
+                                              rel="noopener noreferrer"
+                                              onClick={(e) => e.stopPropagation()}
+                                              className="text-cerulean-400 hover:underline"
+                                            >
+                                              Payslip
+                                            </a>
+                                          )}
+                                        </div>
+                                      )}
+                                    </div>
+                                  </label>
+                                );
+                              })}
+                            </div>
                           </td>
                           <td className="py-3.5 px-4 max-w-xs">
                             {team.paperTitle ? (
@@ -960,7 +1271,8 @@ export const TeamManagement = () => {
                             </div>
                           </td>
                         </tr>
-                      ))}
+                        );
+                      })}
                     </tbody>
                   </table>
                 </div>

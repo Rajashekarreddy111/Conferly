@@ -262,6 +262,10 @@ async def build_team_detail_payload(db, team_doc: dict) -> dict:
                 "section": s.get("section", ""),
                 "academicYear": s.get("academicYear", ""),
                 "status": s.get("status", "Active"),
+                "payslipLink": s.get("payslipLink", ""),
+                "paperLink": s.get("paperLink", ""),
+                "proposedTitle": s.get("proposedTitle", ""),
+                "studentMentor": s.get("studentMentor", ""),
                 "registered": True,
             })
         else:
@@ -274,6 +278,10 @@ async def build_team_detail_payload(db, team_doc: dict) -> dict:
                 "section": team_doc.get("section", ""),
                 "academicYear": team_doc.get("academicYear", ""),
                 "status": "Unregistered",
+                "payslipLink": "",
+                "paperLink": "",
+                "proposedTitle": "",
+                "studentMentor": "",
                 "registered": False,
             })
 
@@ -333,6 +341,7 @@ async def build_team_detail_payload(db, team_doc: dict) -> dict:
             "pdfUrl": paper_doc.get("pdfUrl"),
             "pdfFileName": paper_doc.get("pdfFileName"),
             "pdfPublicId": paper_doc.get("pdfPublicId"),
+            "paperLink": paper_doc.get("paperLink") or "",
             "uploadedByRoll": paper_doc.get("uploadedByRoll") or paper_doc.get("rollNumber"),
             "uploadedByName": paper_doc.get("uploadedByName") or paper_doc.get("studentName"),
             "createdAt": _serialize_dt(paper_doc.get("createdAt")),

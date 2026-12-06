@@ -122,40 +122,40 @@ export const ApplicationReports = () => {
       render: (row) => <Badge status={row.status} />,
     },
     {
-      label: 'Eligible Submissions',
+      label: 'Eligible Teams',
       key: 'eligibleCount',
       sortable: true,
       align: 'center',
-      render: (row) => <span className="font-bold text-white">{row.eligibleCount}</span>,
+      render: (row) => <span className="font-bold text-white">{row.eligibleTeamsCount ?? row.eligibleCount}</span>,
     },
     {
-      label: 'Applied Submissions',
+      label: 'Applied Teams',
       key: 'appliedCount',
       sortable: true,
       align: 'center',
-      render: (row) => <span className="text-emerald-400 font-bold">{row.appliedCount}</span>,
+      render: (row) => <span className="text-emerald-400 font-bold">{row.appliedTeamsCount ?? row.appliedCount}</span>,
     },
     {
-      label: 'Pending Submissions',
+      label: 'Pending Teams',
       key: 'pendingCount',
       sortable: true,
       align: 'center',
-      render: (row) => <span className="text-amber-400 font-semibold">{row.pendingCount}</span>,
+      render: (row) => <span className="text-amber-400 font-semibold">{row.pendingTeamsCount ?? row.pendingCount}</span>,
     },
     {
       label: 'Expired Not Applied',
       key: 'expiredNotAppliedCount',
       sortable: true,
       align: 'center',
-      render: (row) => <span className="text-neonrose-400 font-semibold">{row.expiredNotAppliedCount}</span>,
+      render: (row) => <span className="text-neonrose-400 font-semibold">{row.expiredNotAppliedTeamsCount ?? row.expiredNotAppliedCount}</span>,
     },
     {
-      label: 'Participation Rate',
+      label: 'Team Turnout',
       key: 'participationRate',
       sortable: true,
       align: 'right',
       render: (row) => (
-        <span className="font-bold text-cerulean-300 font-mono">{row.participationRate}</span>
+        <span className="font-bold text-cerulean-300 font-mono">{row.teamParticipationRate ?? row.participationRate}</span>
       ),
     },
   ];
@@ -180,28 +180,28 @@ export const ApplicationReports = () => {
       render: (row) => <span className="text-slate-300 font-mono text-xs">{row.academicYear}</span>,
     },
     {
-      label: 'Student Enrollment',
-      key: 'studentEnrollment',
+      label: 'Mapped Teams',
+      key: 'teamCount',
       sortable: true,
       align: 'center',
-      render: (row) => <span className="text-slate-200">{row.studentEnrollment}</span>,
+      render: (row) => <span className="text-slate-200">{row.teamCount ?? 0}</span>,
     },
     {
-      label: 'Total Eligible Submissions',
+      label: 'Eligible Submissions',
       key: 'totalEligibleSubmissions',
       sortable: true,
       align: 'center',
       render: (row) => <span className="font-bold text-white">{row.totalEligibleSubmissions}</span>,
     },
     {
-      label: 'Applied Submissions',
+      label: 'Applied Teams',
       key: 'appliedSubmissions',
       sortable: true,
       align: 'center',
       render: (row) => <span className="text-emerald-400 font-bold">{row.appliedSubmissions}</span>,
     },
     {
-      label: 'Pending Submissions',
+      label: 'Pending Teams',
       key: 'pendingSubmissions',
       sortable: true,
       align: 'center',
@@ -215,7 +215,7 @@ export const ApplicationReports = () => {
       render: (row) => <span className="text-neonrose-400 font-semibold">{row.expiredNotAppliedSubmissions}</span>,
     },
     {
-      label: 'Participation Rate',
+      label: 'Team Rate',
       key: 'participationRate',
       sortable: true,
       align: 'right',
@@ -248,16 +248,16 @@ export const ApplicationReports = () => {
       key: 'assignedSections',
       render: (row) => (
         <span className="text-cerulean-300 font-medium text-xs">
-          {Array.isArray(row.assignedSections) ? row.assignedSections.join(', ') : row.assignedSections}
+          {Array.isArray(row.assignedSections) ? row.assignedSections.join(', ') : row.assignedSections || row.sections}
         </span>
       ),
     },
     {
-      label: 'Student Strength',
-      key: 'studentStrength',
+      label: 'Team Strength',
+      key: 'teamStrength',
       sortable: true,
       align: 'center',
-      render: (row) => <span className="text-slate-200">{row.studentStrength}</span>,
+      render: (row) => <span className="text-slate-200">{row.teamStrength ?? 0}</span>,
     },
     {
       label: 'Total Eligible Submissions',
@@ -307,49 +307,49 @@ export const ApplicationReports = () => {
         <LoadingSpinner text="Generating analytical breakdown..." />
       ) : (
         <div className="space-y-6">
-          {/* Summary Metric Cards */}
+          {/* Summary Metric Cards (Team Statistics) */}
           <div className="grid grid-cols-2 lg:grid-cols-5 gap-3 sm:gap-4">
             <div className="p-4 sm:p-5 rounded-2xl bg-jet-900 border border-jet-700/60 shadow-card-dark">
               <span className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider block">
-                Total Students
-              </span>
-              <p className="text-2xl sm:text-3xl font-extrabold text-white mt-1">
-                {summary.totalStudents || 0}
-              </p>
-            </div>
-            <div className="p-4 sm:p-5 rounded-2xl bg-jet-900 border border-cerulean-500/30 shadow-card-dark">
-              <span className="text-[11px] font-semibold text-cerulean-400 uppercase tracking-wider block">
-                Mapped Teams
+                Total Teams
               </span>
               <p className="text-2xl sm:text-3xl font-extrabold text-white mt-1">
                 {summary.totalTeams || 0}
               </p>
               <span className="text-[11px] text-slate-400 mt-0.5 block">
-                {summary.teamsWithBasePaper || 0} with base paper
+                {summary.totalStudents || 0} students mapped
               </span>
+            </div>
+            <div className="p-4 sm:p-5 rounded-2xl bg-jet-900 border border-cerulean-500/30 shadow-card-dark">
+              <span className="text-[11px] font-semibold text-cerulean-400 uppercase tracking-wider block">
+                Teams w/ Base Paper
+              </span>
+              <p className="text-2xl sm:text-3xl font-extrabold text-white mt-1">
+                {summary.teamsWithBasePaper || 0}
+              </p>
             </div>
             <div className="p-4 sm:p-5 rounded-2xl bg-jet-900 border border-emerald-500/30 shadow-card-dark">
               <span className="text-[11px] font-semibold text-emerald-400 uppercase tracking-wider block">
-                Applied Proofs
+                Applied Team Proofs
               </span>
               <p className="text-2xl sm:text-3xl font-extrabold text-emerald-300 mt-1">
-                {summary.totalApplied || 0}
+                {summary.totalAppliedTeams ?? summary.totalApplied ?? 0}
               </p>
             </div>
             <div className="p-4 sm:p-5 rounded-2xl bg-jet-900 border border-neonrose-500/30 shadow-card-dark">
               <span className="text-[11px] font-semibold text-neonrose-400 uppercase tracking-wider block">
-                Pending Submissions
+                Pending Team Submissions
               </span>
               <p className="text-2xl sm:text-3xl font-extrabold text-neonrose-300 mt-1">
-                {summary.totalNotApplied || 0}
+                {summary.totalPendingTeams ?? summary.totalNotApplied ?? 0}
               </p>
             </div>
             <div className="p-4 sm:p-5 rounded-2xl bg-jet-900 border border-cerulean-500/30 shadow-card-dark">
               <span className="text-[11px] font-semibold text-cerulean-400 uppercase tracking-wider block">
-                Overall Turnout
+                Overall Team Turnout
               </span>
               <p className="text-2xl sm:text-3xl font-extrabold text-cerulean-300 mt-1">
-                {summary.overallParticipationRate || 0}%
+                {summary.teamParticipationRate ?? summary.overallParticipationRate ?? 0}%
               </p>
             </div>
           </div>

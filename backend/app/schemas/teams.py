@@ -48,3 +48,12 @@ class TeamTrackingUpdateRequest(BaseModel):
 
 class TeamSelectConferenceRequest(BaseModel):
     conferenceId: str
+
+
+class TeamExcelExportRequest(BaseModel):
+    section: Optional[str] = None
+    academicYear: Optional[str] = None
+    teamId: Optional[str] = None
+    selectedRolls: List[str] = Field(default_factory=list)
+    selectedStudentIds: List[str] = Field(default_factory=list)
+    q: Optional[str] = None

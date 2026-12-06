@@ -17,6 +17,10 @@ class UserResponse(BaseModel):
     teamName: Optional[str] = None
     teamSerialNumber: Optional[str] = None
     teamMemberRolls: Optional[List[str]] = None
+    payslipLink: Optional[str] = ""
+    paperLink: Optional[str] = ""
+    proposedTitle: Optional[str] = ""
+    studentMentor: Optional[str] = ""
 
 class LoginRequest(BaseModel):
     identifier: str

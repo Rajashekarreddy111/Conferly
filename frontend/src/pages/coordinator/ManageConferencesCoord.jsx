@@ -349,24 +349,10 @@ export const ManageConferencesCoord = () => {
       },
     },
     {
-      label: 'Target Sections & Teams',
-      key: 'targetSections',
+      label: 'Teams',
+      key: 'targetTeams',
       render: (row) => (
         <div className="space-y-1.5 max-w-[200px]">
-          <div className="flex flex-wrap gap-1">
-            {row.scope === 'global' ? (
-              <span className="text-[11px] text-slate-400">All Sections</span>
-            ) : (row.targetSections || []).length > 0 ? (
-              row.targetSections.map((sec, i) => (
-                <span
-                  key={i}
-                  className="px-1.5 py-0.5 rounded bg-jet-800 text-cerulean-300 border border-jet-700 text-[10px] font-semibold"
-                >
-                  {sec}
-                </span>
-              ))
-            ) : null}
-          </div>
           {(row.appliedTeams || []).length > 0 ? (
             <div className="flex flex-wrap gap-1">
               {row.appliedTeams.map((tName) => (
@@ -389,7 +375,15 @@ export const ManageConferencesCoord = () => {
                 </span>
               ))}
             </div>
-          ) : null}
+          ) : (
+            <span className="text-[11px] text-slate-400">
+              {row.scope === 'global'
+                ? 'All Teams'
+                : (row.targetSections || []).length > 0
+                ? `Teams in ${row.targetSections.join(', ')}`
+                : 'All Teams'}
+            </span>
+          )}
         </div>
       ),
     },
@@ -804,37 +798,12 @@ export const ManageConferencesCoord = () => {
               />
             </div>
 
-            {/* Target Sections & Teams */}
-            <div>
-              <label className="block text-xs font-semibold text-slate-300 mb-1.5">
-                Targeted Cohort Sections
-              </label>
-              <div className="flex flex-wrap gap-2 p-3 rounded-xl bg-jet-800 border border-jet-600">
-                {(user?.assignedSections || []).map((sec) => {
-                  const selected = formData.targetSections.includes(sec);
-                  return (
-                    <button
-                      type="button"
-                      key={sec}
-                      onClick={() => handleToggleSectionTarget(sec)}
-                      className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all ${
-                        selected
-                          ? 'bg-cerulean-600 text-white shadow-glow-cerulean/30'
-                          : 'bg-jet-750 text-slate-400 hover:text-white'
-                      }`}
-                    >
-                      {sec}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
+            {/* Target Teams & Section Cohorts */}
             {teams.length > 0 && (
               <div>
                 <label className="block text-xs font-semibold text-slate-300 mb-1.5 flex items-center gap-1.5">
                   <Users className="w-3.5 h-3.5 text-cerulean-400" />
-                  Target Specific Teams (Team Name - Optional)
+                  Target Specific Teams (Team Name)
                 </label>
                 <div className="flex flex-wrap gap-1.5 p-3 rounded-xl bg-jet-800 border border-jet-600 max-h-32 overflow-y-auto">
                   {teams.map((tm) => {
@@ -857,6 +826,31 @@ export const ManageConferencesCoord = () => {
                 </div>
               </div>
             )}
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-300 mb-1.5">
+                Include Teams by Cohort Section (Optional)
+              </label>
+              <div className="flex flex-wrap gap-2 p-3 rounded-xl bg-jet-800 border border-jet-600">
+                {(user?.assignedSections || []).map((sec) => {
+                  const selected = formData.targetSections.includes(sec);
+                  return (
+                    <button
+                      type="button"
+                      key={sec}
+                      onClick={() => handleToggleSectionTarget(sec)}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all ${
+                        selected
+                          ? 'bg-cerulean-600 text-white shadow-glow-cerulean/30'
+                          : 'bg-jet-750 text-slate-400 hover:text-white'
+                      }`}
+                    >
+                      {sec}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
 
             <div className="flex justify-end gap-2 pt-3">
               <button

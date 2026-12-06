@@ -13,6 +13,7 @@ from app.schemas.students import (
     StudentStatusUpdate,
     StudentBulkDeleteRequest,
     StudentPasswordReset,
+    StudentAdditionalDetailsUpdate,
 )
 from app.schemas.common import MessageResponse, StatusResponse
 from app.services.team_service import resolve_student_team, normalize_roll
@@ -92,10 +93,132 @@ async def list_students(
                 academicYear=s.get("academicYear", ""),
                 section=s.get("section", ""),
                 status=s.get("status", "Active"),
-                createdAt=s.get("createdAt")
+                createdAt=s.get("createdAt"),
+                payslipLink=s.get("payslipLink", ""),
+                paperLink=s.get("paperLink", ""),
+                proposedTitle=s.get("proposedTitle", ""),
+                studentMentor=s.get("studentMentor", ""),
             )
         )
     return result
+
+
+@router.get("/me/details")
+async def get_my_student_details(current_user: dict = Depends(get_current_user)):
+    """Retrieves the authenticated student's own additional details (Paper Link, Payslip Link, Proposed Title, Student Mentor)."""
+    role = (current_user.get("role") or "").lower()
+    if role != "student":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only students can access their own additional details form.",
+        )
+
+    db = get_database()
+    roll = normalize_roll(current_user.get("rollNumber") or "")
+    uid = str(current_user.get("id") or current_user.get("_id") or "")
+    or_clauses = []
+    if roll:
+        or_clauses.append({"rollNumber": roll})
+    if uid:
+        or_clauses.append({"id": uid})
+        if ObjectId.is_valid(uid):
+            or_clauses.append({"_id": ObjectId(uid)})
+    if current_user.get("email"):
+        or_clauses.append({"email": str(current_user["email"]).strip().lower()})
+
+    doc = await db["students"].find_one({"$or": or_clauses}) if or_clauses else None
+    source = doc or current_user
+    paper_link = source.get("paperLink") or ""
+    if not paper_link and roll:
+        team = await resolve_student_team(db, roll, uid)
+        bp_query = {"teamId": team["teamId"]} if team else {"rollNumber": roll}
+        bp = await db["base_papers"].find_one(bp_query, {"paperLink": 1, "pdfUrl": 1})
+        if bp:
+            paper_link = bp.get("paperLink") or bp.get("pdfUrl") or ""
+    return {
+        "rollNumber": roll or source.get("rollNumber", ""),
+        "payslipLink": source.get("payslipLink") or "",
+        "paperLink": paper_link,
+        "proposedTitle": source.get("proposedTitle") or "",
+        "studentMentor": source.get("studentMentor") or "",
+        "detailsUpdatedAt": source.get("detailsUpdatedAt"),
+    }
+
+
+@router.put("/me/details")
+async def update_my_student_details(
+    req: StudentAdditionalDetailsUpdate,
+    current_user: dict = Depends(get_current_user),
+):
+    """Allows an authenticated student to save/update their own Paper Link, Payslip Link, Proposed Title, and Student Mentor."""
+    role = (current_user.get("role") or "").lower()
+    if role != "student":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only students can update their own additional details.",
+        )
+
+    db = get_database()
+    roll = normalize_roll(current_user.get("rollNumber") or "")
+    uid = str(current_user.get("id") or current_user.get("_id") or "")
+    or_clauses = []
+    if roll:
+        or_clauses.append({"rollNumber": roll})
+    if uid:
+        or_clauses.append({"id": uid})
+        if ObjectId.is_valid(uid):
+            or_clauses.append({"_id": ObjectId(uid)})
+    if current_user.get("email"):
+        or_clauses.append({"email": str(current_user["email"]).strip().lower()})
+
+    if not or_clauses:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Student account not found.")
+
+    now_iso = datetime.now(timezone.utc).isoformat()
+    updates = {
+        "payslipLink": req.payslipLink or "",
+        "paperLink": req.paperLink or "",
+        "proposedTitle": req.proposedTitle or "",
+        "studentMentor": req.studentMentor or "",
+        "detailsUpdatedAt": now_iso,
+    }
+
+    res = await db["students"].update_one({"$or": or_clauses}, {"$set": updates})
+    await db["users"].update_one({"$or": or_clauses}, {"$set": updates})
+
+    if res.matched_count == 0:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Student record not found.")
+
+    # Also sync paperLink cleanly to team's or student's existing base_paper if one exists
+    if req.paperLink is not None and roll:
+        team = await resolve_student_team(db, roll, uid)
+        if team:
+            await db["base_papers"].update_many(
+                {"teamId": team["teamId"]},
+                {"$set": {"paperLink": req.paperLink or ""}},
+            )
+            if req.paperLink:
+                member_rolls = [normalize_roll(r) for r in (team.get("memberRolls") or []) if normalize_roll(r)]
+                if member_rolls:
+                    await db["students"].update_many(
+                        {"rollNumber": {"$in": member_rolls}},
+                        {"$set": {"paperLink": req.paperLink}},
+                    )
+                    await db["users"].update_many(
+                        {"rollNumber": {"$in": member_rolls}},
+                        {"$set": {"paperLink": req.paperLink}},
+                    )
+        else:
+            await db["base_papers"].update_many(
+                {"rollNumber": roll},
+                {"$set": {"paperLink": req.paperLink or ""}},
+            )
+
+    return {
+        "message": "Your additional details have been saved successfully.",
+        "rollNumber": roll or current_user.get("rollNumber", ""),
+        **updates,
+    }
 
 
 @router.post("", response_model=StudentResponse, status_code=status.HTTP_201_CREATED)

@@ -1,6 +1,9 @@
-from pydantic import BaseModel, Field
+import re
+from pydantic import BaseModel, Field, field_validator
 from typing import Optional, List, Dict, Any
 from datetime import datetime
+
+_PAPER_URL_PATTERN = re.compile(r"^https?://[^\s/$.?#].[^\s]*$", re.IGNORECASE)
 
 class BasePaperSubmit(BaseModel):
     title: str = Field(..., min_length=3, max_length=400, description="Base paper title")
@@ -8,6 +11,21 @@ class BasePaperSubmit(BaseModel):
     pdfFileName: Optional[str] = None
     pdfPublicId: Optional[str] = None
     pdfResourceType: Optional[str] = None
+    paperLink: Optional[str] = ""
+    proposedTitle: Optional[str] = None
+    studentMentor: Optional[str] = None
+
+    @field_validator("paperLink", mode="before")
+    @classmethod
+    def validate_paper_link(cls, v):
+        clean = str(v or "").strip()
+        if not clean:
+            return ""
+        if len(clean) > 1000:
+            raise ValueError("Base paper link cannot exceed 1000 characters.")
+        if not _PAPER_URL_PATTERN.match(clean):
+            raise ValueError("Base paper link must be a valid URL starting with http:// or https://.")
+        return clean
 
 class BasePaperResponse(BaseModel):
     id: str
@@ -25,6 +43,7 @@ class BasePaperResponse(BaseModel):
     pdfUrl: Optional[str] = None
     pdfFileName: Optional[str] = None
     pdfPublicId: Optional[str] = None
+    paperLink: Optional[str] = ""
     createdAt: Optional[datetime] = None
     updatedAt: Optional[datetime] = None
 

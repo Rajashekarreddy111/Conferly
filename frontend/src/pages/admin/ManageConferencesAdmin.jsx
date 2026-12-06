@@ -313,7 +313,7 @@ export const ManageConferencesAdmin = ({ isCoordinator = false }) => {
                 {row.scope === 'global'
                   ? 'All Teams'
                   : (row.targetSections || []).length > 0
-                  ? `Sections: ${row.targetSections.join(', ')}`
+                  ? `Teams in: ${row.targetSections.join(', ')}`
                   : 'All Teams'}
               </span>
             )}
@@ -512,7 +512,7 @@ export const ManageConferencesAdmin = ({ isCoordinator = false }) => {
                     onChange={() => setFormData({ ...formData, scope: 'global' })}
                     className="text-cerulean-600 focus:ring-cerulean-500"
                   />
-                  <span>Global (All college students eligible)</span>
+                  <span>Global (All teams eligible)</span>
                 </label>
                 <label className="flex items-center gap-2 cursor-pointer">
                   <input
@@ -523,40 +523,17 @@ export const ManageConferencesAdmin = ({ isCoordinator = false }) => {
                     onChange={() => setFormData({ ...formData, scope: 'targeted' })}
                     className="text-cerulean-600 focus:ring-cerulean-500"
                   />
-                  <span>Target Specific Sections / Teams</span>
+                  <span>Target Specific Teams</span>
                 </label>
               </div>
             ) : (
               <p className="text-xs text-slate-400">
-                Coordinators can target authorized sections and mapped teams:
+                Coordinators can target specific mapped teams (or authorized sections):
               </p>
             )}
 
             {(formData.scope === 'targeted' || isCoordinator) && (
               <div className="mt-3 space-y-3">
-                <div className="p-3 bg-jet-850 rounded-xl border border-jet-700 max-h-32 overflow-y-auto">
-                  <p className="text-[11px] text-slate-400 mb-2 font-medium">Select eligible sections:</p>
-                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-                    {sections.map((sec) => {
-                      const isSelected = formData.targetSections.includes(sec.sectionName);
-                      return (
-                        <button
-                          type="button"
-                          key={sec.id}
-                          onClick={() => handleToggleSectionTarget(sec.sectionName)}
-                          className={`p-2 rounded-lg text-xs font-semibold text-left border transition-all ${
-                            isSelected
-                              ? 'bg-cerulean-600/20 text-cerulean-300 border-cerulean-500'
-                              : 'bg-jet-800 text-slate-400 border-jet-600 hover:text-white'
-                          }`}
-                        >
-                          {sec.sectionName}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-
                 {teams.length > 0 && (
                   <div className="p-3 bg-jet-850 rounded-xl border border-jet-700 max-h-36 overflow-y-auto">
                     <p className="text-[11px] text-slate-400 mb-2 font-medium flex items-center gap-1.5">
@@ -584,6 +561,29 @@ export const ManageConferencesAdmin = ({ isCoordinator = false }) => {
                     </div>
                   </div>
                 )}
+
+                <div className="p-3 bg-jet-850 rounded-xl border border-jet-700 max-h-32 overflow-y-auto">
+                  <p className="text-[11px] text-slate-400 mb-2 font-medium">Or Target All Teams in Sections:</p>
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                    {sections.map((sec) => {
+                      const isSelected = formData.targetSections.includes(sec.sectionName);
+                      return (
+                        <button
+                          type="button"
+                          key={sec.id}
+                          onClick={() => handleToggleSectionTarget(sec.sectionName)}
+                          className={`p-2 rounded-lg text-xs font-semibold text-left border transition-all ${
+                            isSelected
+                              ? 'bg-cerulean-600/20 text-cerulean-300 border-cerulean-500'
+                              : 'bg-jet-800 text-slate-400 border-jet-600 hover:text-white'
+                          }`}
+                        >
+                          {sec.sectionName}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
               </div>
             )}
           </div>

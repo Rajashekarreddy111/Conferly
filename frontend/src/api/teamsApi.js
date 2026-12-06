@@ -1,11 +1,13 @@
 import apiClient, { cachedGet } from './apiClient';
 
 export const teamsApi = {
-  getTeams: async ({ q = '', section = 'ALL' } = {}) => {
+  getTeams: async ({ q = '', section = 'ALL', academicYear = 'ALL', teamId = 'ALL' } = {}) => {
     try {
       const params = new URLSearchParams();
       if (q && q.trim()) params.append('q', q.trim());
       if (section && section !== 'ALL') params.append('section', section);
+      if (academicYear && academicYear !== 'ALL') params.append('academicYear', academicYear);
+      if (teamId && teamId !== 'ALL') params.append('teamId', teamId);
       const qs = params.toString();
       const cacheKey = `teams:list:${qs || 'all'}`;
       return await cachedGet(cacheKey, async () => {
@@ -14,6 +16,44 @@ export const teamsApi = {
       });
     } catch (err) {
       const msg = err.response?.data?.detail || err.message || 'Failed to fetch teams';
+      throw new Error(msg);
+    }
+  },
+
+  exportTeamsExcel: async ({
+    section = 'ALL',
+    academicYear = 'ALL',
+    teamId = 'ALL',
+    selectedRolls = [],
+    q = '',
+  } = {}) => {
+    try {
+      const response = await apiClient.post(
+        '/teams/export-excel',
+        {
+          section: section !== 'ALL' ? section : null,
+          academicYear: academicYear !== 'ALL' ? academicYear : null,
+          teamId: teamId !== 'ALL' ? teamId : null,
+          selectedRolls: Array.isArray(selectedRolls) ? selectedRolls : [],
+          q: q && q.trim() ? q.trim() : null,
+        },
+        { responseType: 'blob', timeout: 60000 }
+      );
+      const disposition = response.headers?.['content-disposition'] || '';
+      const fnMatch = disposition.match(/filename="?([^";]+)"?/i);
+      const filename = fnMatch ? fnMatch[1] : 'team_student_details.xlsx';
+      return { blob: response.data, filename };
+    } catch (err) {
+      let msg = err.response?.data?.detail || err.message || 'Failed to export Excel file';
+      if (err.response?.data instanceof Blob) {
+        try {
+          const text = await err.response.data.text();
+          const parsed = JSON.parse(text);
+          if (parsed?.detail) msg = parsed.detail;
+        } catch {
+          // ignore blob parse error
+        }
+      }
       throw new Error(msg);
     }
   },

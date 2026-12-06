@@ -778,16 +778,20 @@ async def get_conference_tracking(
     conf = format_conf_doc(conf_doc)
     is_conf_expired = is_past_deadline(conf["deadline"]) or conf["status"] == "Expired"
 
-    # Eligible active students & conference applications fetched in parallel with tight projections
+    user_role = (current_user.get("role") or "").lower()
+    coord_secs = {
+        str(s).strip().upper()
+        for s in (current_user.get("assignedSections") or [])
+        if str(s).strip()
+    }
+
+    # Fetch mapped teams, conference applications, and active students (to resolve team member names cleanly)
     student_query = {"status": "Active"}
     if conf["scope"] == "targeted" and conf.get("targetSections"):
         student_query["section"] = {"$in": conf["targetSections"]}
 
-    raw_students, raw_apps = await asyncio.gather(
-        db.students.find(
-            student_query,
-            {"_id": 1, "id": 1, "name": 1, "studentName": 1, "rollNumber": 1, "phoneNumber": 1, "email": 1, "section": 1, "academicYear": 1},
-        ).to_list(None),
+    raw_teams, raw_apps, raw_students = await asyncio.gather(
+        db["teams"].find({}).to_list(1000),
         db.applications.find(
             {
                 "conferenceId": {
@@ -807,22 +811,23 @@ async def get_conference_tracking(
                 "_id": 0,
             },
         ).to_list(None),
+        db.students.find(
+            student_query,
+            {"_id": 1, "id": 1, "name": 1, "studentName": 1, "rollNumber": 1, "section": 1, "academicYear": 1},
+        ).to_list(None),
     )
 
-    eligible_students = [
-        {
-            "id": str(s.get("_id") or s.get("id")),
-            "name": s.get("name") or s.get("studentName") or "",
-            "rollNumber": normalize_roll(s.get("rollNumber", "")),
-            "phoneNumber": s.get("phoneNumber", ""),
-            "email": s.get("email", ""),
-            "section": s.get("section", ""),
-            "academicYear": s.get("academicYear", ""),
-        }
-        for s in raw_students
-    ]
-
-    roll_to_team = await resolve_student_teams_bulk(db, [s["rollNumber"] for s in eligible_students if s["rollNumber"]])
+    stu_by_roll = {}
+    for s in raw_students:
+        nr = normalize_roll(s.get("rollNumber", ""))
+        if nr:
+            stu_by_roll[nr] = {
+                "id": str(s.get("_id") or s.get("id")),
+                "name": s.get("name") or s.get("studentName") or "",
+                "rollNumber": nr,
+                "section": s.get("section", ""),
+                "academicYear": s.get("academicYear", ""),
+            }
 
     apps_by_roll = {}
     apps_by_id = {}
@@ -842,123 +847,75 @@ async def get_conference_tracking(
         if a.get("teamId"):
             apps_by_team[a["teamId"]] = app_item
 
-    student_roster = []
-    applied_count = 0
-    pending_count = 0
-    expired_not_applied_count = 0
-
-    target_teams_filter = set(conf.get("targetTeams") or [])
-    target_sections_filter = set(conf.get("targetSections") or [])
-    for s in eligible_students:
-        team_doc = roll_to_team.get(s["rollNumber"])
-        tid = team_doc["teamId"] if team_doc else None
-        tname = team_doc.get("teamName") if team_doc else None
-        if conf["scope"] == "targeted" and (target_teams_filter or target_sections_filter):
-            in_team_target = bool(target_teams_filter and (tid in target_teams_filter or tname in target_teams_filter))
-            in_sec_target = bool(target_sections_filter and s["section"] in target_sections_filter)
-            if not (in_team_target or in_sec_target):
-                continue
-        app = (apps_by_team.get(tid) if tid else None) or apps_by_roll.get(s["rollNumber"]) or apps_by_id.get(s["id"])
-        if not app and team_doc:
-            for mr in (team_doc.get("memberRolls") or []):
-                if normalize_roll(mr) in apps_by_roll:
-                    app = apps_by_roll[normalize_roll(mr)]
-                    break
-
-        if app:
-            status_val = "Applied"
-            applied_count += 1
-        elif is_conf_expired:
-            status_val = "Expired Not Applied"
-            expired_not_applied_count += 1
-        else:
-            status_val = "Pending"
-            pending_count += 1
-
-        student_roster.append(
-            {
-                "id": s["id"],
-                "name": s["name"],
-                "rollNumber": s["rollNumber"],
-                "teamId": tid,
-                "teamName": tname,
-                "phoneNumber": s["phoneNumber"],
-                "email": s["email"],
-                "section": s["section"],
-                "academicYear": s["academicYear"],
-                "status": status_val,
-                "appliedAt": app["appliedAt"] if app else None,
-                "appliedByRoll": app.get("appliedByRoll") if app else None,
-                "screenshotProof": app["screenshotProof"] if app else None,
-                "proofFileName": app["proofFileName"] if app else None,
-                "cloudinaryPublicId": app.get("cloudinaryPublicId") if app else None,
-            }
-        )
-
-    # Team-level summary & deduplicated team roster for Team-Based Conference Tracking
-    all_teams_docs = await db["teams"].find({}).to_list(1000)
-    team_meta_by_id = {t["teamId"]: t for t in all_teams_docs if t.get("teamId")}
-
-    seen_teams = {}
-    for row in student_roster:
-        if row.get("teamId"):
-            tid = row["teamId"]
-            if tid not in seen_teams:
-                tmeta = team_meta_by_id.get(tid, {})
-                seen_teams[tid] = {
-                    "teamId": tid,
-                    "serialNumber": str(tmeta.get("serialNumber") or ""),
-                    "teamName": row["teamName"],
-                    "memberRolls": [],
-                    "memberNames": [],
-                    "section": row["section"] or tmeta.get("section", ""),
-                    "academicYear": row["academicYear"] or tmeta.get("academicYear", ""),
-                    "status": row["status"],
-                    "appliedAt": row["appliedAt"],
-                    "appliedByRoll": row["appliedByRoll"],
-                    "screenshotProof": row["screenshotProof"],
-                }
-            seen_teams[tid]["memberRolls"].append(row["rollNumber"])
-            if row["name"]:
-                seen_teams[tid]["memberNames"].append(row["name"])
-
-    # Also include mapped teams in scope whose members haven't registered yet
-    target_secs_set = set(conf.get("targetSections") or [])
     target_teams_set = set(conf.get("targetTeams") or [])
-    for tmeta in all_teams_docs:
+    target_secs_set = {str(s).strip().upper() for s in (conf.get("targetSections") or []) if str(s).strip()}
+
+    def _team_sort_key(t):
+        sn = str(t.get("serialNumber") or "")
+        return (0, int(sn), t.get("teamName", "")) if sn.isdigit() else (1, 0, t.get("teamName", ""))
+
+    raw_teams.sort(key=_team_sort_key)
+
+    teams_list = []
+    for tmeta in raw_teams:
         tid = tmeta.get("teamId")
-        if not tid or tid in seen_teams:
+        tname = tmeta.get("teamName", "")
+        if not tid:
             continue
-        t_secs = set(tmeta.get("sections") or ([tmeta["section"]] if tmeta.get("section") else []))
+
+        rolls = [normalize_roll(r) for r in (tmeta.get("memberRolls") or []) if normalize_roll(r)]
+        t_secs = {str(s).strip().upper() for s in (tmeta.get("sections") or ([tmeta["section"]] if tmeta.get("section") else [])) if str(s).strip()}
+        for r in rolls:
+            if r in stu_by_roll and stu_by_roll[r].get("section"):
+                t_secs.add(stu_by_roll[r]["section"].strip().upper())
+
+        # Coordinator scope filter
+        if user_role in ("coordinator", "mentor") and coord_secs:
+            if not (t_secs & coord_secs):
+                continue
+
+        # Conference eligibility check (based strictly on teams & sections)
         in_scope = (
             (conf.get("scope") == "global" and not target_secs_set and not target_teams_set)
-            or (target_secs_set and bool(t_secs & target_secs_set))
-            or (target_teams_set and (tid in target_teams_set or tmeta.get("teamName") in target_teams_set))
+            or (bool(target_secs_set) and bool(t_secs & target_secs_set))
+            or (bool(target_teams_set) and (tid in target_teams_set or tname in target_teams_set))
         )
         if not in_scope:
             continue
+
         app = apps_by_team.get(tid)
         if not app:
-            for mr in (tmeta.get("memberRolls") or []):
-                if normalize_roll(mr) in apps_by_roll:
-                    app = apps_by_roll[normalize_roll(mr)]
+            for mr in rolls:
+                if mr in apps_by_roll:
+                    app = apps_by_roll[mr]
                     break
+                stu_obj = stu_by_roll.get(mr)
+                if stu_obj and stu_obj["id"] in apps_by_id:
+                    app = apps_by_id[stu_obj["id"]]
+                    break
+
         t_status = "Applied" if app else ("Expired Not Applied" if is_conf_expired else "Pending")
-        seen_teams[tid] = {
+        member_names = [stu_by_roll[mr]["name"] for mr in rolls if mr in stu_by_roll and stu_by_roll[mr]["name"]]
+        primary_sec = tmeta.get("section") or (sorted(t_secs)[0] if t_secs else "")
+        primary_yr = tmeta.get("academicYear") or next(
+            (stu_by_roll[mr]["academicYear"] for mr in rolls if mr in stu_by_roll and stu_by_roll[mr].get("academicYear")),
+            "",
+        )
+
+        teams_list.append({
             "teamId": tid,
             "serialNumber": str(tmeta.get("serialNumber") or ""),
-            "teamName": tmeta.get("teamName", ""),
-            "memberRolls": [normalize_roll(r) for r in (tmeta.get("memberRolls") or []) if normalize_roll(r)],
-            "memberNames": [],
-            "section": tmeta.get("section", ""),
-            "academicYear": tmeta.get("academicYear", ""),
+            "teamName": tname,
+            "memberRolls": rolls,
+            "memberNames": member_names,
+            "section": primary_sec,
+            "academicYear": primary_yr,
             "status": t_status,
             "appliedAt": app["appliedAt"] if app else None,
             "appliedByRoll": app.get("appliedByRoll") if app else None,
             "screenshotProof": app["screenshotProof"] if app else None,
-        }
+        })
 
-    teams_list = list(seen_teams.values())
     eligible_teams_count = len(teams_list)
     applied_teams_count = sum(1 for t in teams_list if t["status"] == "Applied")
     pending_teams_count = sum(1 for t in teams_list if t["status"] == "Pending")
@@ -969,21 +926,17 @@ async def get_conference_tracking(
         else 0.0
     )
 
-    eligible_count = len(student_roster)
-    completion_pct = round((applied_count / eligible_count) * 100, 1) if eligible_count > 0 else 0.0
-
     return {
         "conference": conf,
-        "eligibleCount": eligible_count,
-        "appliedCount": applied_count,
-        "pendingCount": pending_count,
-        "expiredNotAppliedCount": expired_not_applied_count,
-        "completionPercentage": completion_pct,
+        "eligibleCount": eligible_teams_count,
+        "appliedCount": applied_teams_count,
+        "pendingCount": pending_teams_count,
+        "expiredNotAppliedCount": expired_teams_count,
+        "completionPercentage": team_completion_pct,
         "eligibleTeamsCount": eligible_teams_count,
         "appliedTeamsCount": applied_teams_count,
         "pendingTeamsCount": pending_teams_count,
         "expiredNotAppliedTeamsCount": expired_teams_count,
         "teamCompletionPercentage": team_completion_pct,
-        "students": student_roster,
         "teams": teams_list,
     }

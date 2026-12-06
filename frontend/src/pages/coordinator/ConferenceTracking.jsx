@@ -370,7 +370,7 @@ export const ConferenceTracking = () => {
             />
           </div>
           <div className="flex items-center justify-between text-xs text-slate-400">
-            <span>Verified external screenshot uploaded by student</span>
+            <span>Verified external screenshot uploaded by team</span>
             <a
               href={proofModal.proofUrl}
               target="_blank"

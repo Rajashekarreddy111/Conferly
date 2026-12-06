@@ -105,36 +105,36 @@ export const AdminDashboard = () => {
             </div>
           )}
 
-          {/* Top Stat Cards */}
+          {/* Top Stat Cards (Team Statistics) */}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
             <StatCard
-              title="Active Students"
-              value={summary.totalStudents ?? 0}
-              subtitle="Enrolled & active"
-              icon={GraduationCap}
-              variant="cerulean"
-              trend={{ label: 'Assigned to active sections', value: '100%', positive: true }}
-            />
-            <StatCard
-              title="Active Coordinators"
-              value={summary.totalCoordinators ?? 0}
-              subtitle="Department faculty"
+              title="Total Teams"
+              value={summary.totalTeams ?? 0}
+              subtitle={`${summary.teamsWithBasePaper ?? 0} teams with base paper`}
               icon={Users}
-              variant="purple"
+              variant="cerulean"
+              trend={{ label: `${summary.totalStudents ?? 0} enrolled students`, value: 'Mapped', positive: true }}
             />
             <StatCard
-              title="Active Sections"
-              value={summary.totalSections ?? 0}
-              subtitle="Class divisions"
-              icon={Layers}
+              title="Applied Teams"
+              value={summary.appliedTeamCount ?? 0}
+              subtitle={`${summary.totalAppliedTeams ?? 0} verified submissions`}
+              icon={FileCheck2}
               variant="emerald"
+            />
+            <StatCard
+              title="Pending Team Submissions"
+              value={summary.totalPendingTeams ?? 0}
+              subtitle="Active team action required"
+              icon={Clock}
+              variant="rose"
             />
             <StatCard
               title="Total Conferences"
               value={summary.totalConferences ?? 0}
-              subtitle="Active & archived"
+              subtitle={`${summary.totalSections ?? 0} sections • ${summary.totalCoordinators ?? 0} coordinators`}
               icon={CalendarDays}
-              variant="rose"
+              variant="purple"
             />
           </div>
 
@@ -142,16 +142,16 @@ export const AdminDashboard = () => {
           <div className="p-6 rounded-2xl bg-jet-900 border border-jet-700/60 shadow-card-dark">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between pb-4 border-b border-jet-750 gap-2">
               <div>
-                <h3 className="text-base font-bold text-white">Student Conference Participation</h3>
+                <h3 className="text-base font-bold text-white">Team Conference Participation</h3>
                 <p className="text-xs text-slate-400">
-                  Global conversion of eligible students who have submitted verified external proof
+                  Global conversion of eligible teams that have submitted verified external proof
                 </p>
               </div>
               <div className="flex items-center gap-2">
                 <span className="text-2xl font-black text-cerulean-400">
-                  {summary.overallParticipationRate || 0}%
+                  {summary.teamParticipationRate ?? summary.overallParticipationRate ?? 0}%
                 </span>
-                <span className="text-xs text-slate-400">Overall Rate</span>
+                <span className="text-xs text-slate-400">Team Rate</span>
               </div>
             </div>
 
@@ -160,11 +160,11 @@ export const AdminDashboard = () => {
               <div className="w-full h-3 rounded-full bg-jet-800 overflow-hidden flex">
                 <div
                   className="bg-cerulean-500 h-full transition-all duration-700 shadow-glow-cerulean"
-                  style={{ width: `${summary.overallParticipationRate || 0}%` }}
+                  style={{ width: `${summary.teamParticipationRate ?? summary.overallParticipationRate ?? 0}%` }}
                 />
                 <div
                   className="bg-neonrose-900/60 h-full transition-all duration-700"
-                  style={{ width: `${100 - (summary.overallParticipationRate || 0)}%` }}
+                  style={{ width: `${100 - (summary.teamParticipationRate ?? summary.overallParticipationRate ?? 0)}%` }}
                 />
               </div>
 
@@ -172,13 +172,13 @@ export const AdminDashboard = () => {
                 <div className="flex items-center gap-2">
                   <span className="w-3 h-3 rounded-full bg-cerulean-500" />
                   <span className="text-slate-300">
-                    Applied: <strong className="text-white">{summary.totalApplied || 0}</strong> students
+                    Applied: <strong className="text-white">{summary.totalAppliedTeams ?? 0}</strong> team submissions
                   </span>
                 </div>
                 <div className="flex items-center gap-2">
                   <span className="w-3 h-3 rounded-full bg-neonrose-800" />
                   <span className="text-slate-300">
-                    Not Applied: <strong className="text-white">{summary.totalNotApplied || 0}</strong> students
+                    Pending: <strong className="text-white">{summary.totalPendingTeams ?? 0}</strong> team submissions
                   </span>
                 </div>
               </div>

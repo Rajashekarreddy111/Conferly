@@ -149,6 +149,7 @@ async def get_my_paper(current_user: dict = Depends(get_current_user)):
             pdfUrl=paper.get("pdfUrl"),
             pdfFileName=paper.get("pdfFileName"),
             pdfPublicId=paper.get("pdfPublicId"),
+            paperLink=paper.get("paperLink") or "",
             createdAt=paper.get("createdAt"),
             updatedAt=paper.get("updatedAt")
         ),
@@ -227,27 +228,30 @@ async def submit_my_paper(req: BasePaperSubmit, current_user: dict = Depends(get
     else:
         existing_my_paper = await db["base_papers"].find_one({"rollNumber": roll})
 
-    # Determine PDF fields; PDF is mandatory
+    # Determine PDF fields & optional external paperLink
     new_pdf_url = (req.pdfUrl or "").strip() if req.pdfUrl else None
     new_pdf_name = req.pdfFileName
     new_pdf_public_id = req.pdfPublicId
     new_pdf_res_type = req.pdfResourceType
+    new_paper_link = (req.paperLink or "").strip() if req.paperLink is not None else None
 
     if existing_my_paper:
         final_pdf_url = new_pdf_url or existing_my_paper.get("pdfUrl")
         final_pdf_name = new_pdf_name or existing_my_paper.get("pdfFileName")
         final_pdf_public_id = new_pdf_public_id or existing_my_paper.get("pdfPublicId")
         final_pdf_res_type = new_pdf_res_type or existing_my_paper.get("pdfResourceType")
+        final_paper_link = new_paper_link if req.paperLink is not None else (existing_my_paper.get("paperLink") or "")
     else:
         final_pdf_url = new_pdf_url
         final_pdf_name = new_pdf_name
         final_pdf_public_id = new_pdf_public_id
         final_pdf_res_type = new_pdf_res_type
+        final_paper_link = new_paper_link or ""
 
-    if not final_pdf_url:
+    if not final_pdf_url and not final_paper_link:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Uploading your Base Paper PDF document is mandatory."
+            detail="Uploading your Base Paper PDF document or providing a Base Paper Link is mandatory."
         )
 
     try:
@@ -268,6 +272,7 @@ async def submit_my_paper(req: BasePaperSubmit, current_user: dict = Depends(get
                 "pdfFileName": final_pdf_name,
                 "pdfPublicId": final_pdf_public_id,
                 "pdfResourceType": final_pdf_res_type,
+                "paperLink": final_paper_link,
                 "uploadedByRoll": roll,
                 "uploadedByName": student["name"],
                 "updatedAt": now,
@@ -284,19 +289,27 @@ async def submit_my_paper(req: BasePaperSubmit, current_user: dict = Depends(get
             await db["base_papers"].update_one({"_id": existing_my_paper["_id"]}, {"$set": update_fields})
             saved_paper = await db["base_papers"].find_one({"_id": existing_my_paper["_id"]})
 
-            await db["students"].update_many(
-                {"rollNumber": {"$in": member_rolls}},
-                {
-                    "$set": {
-                        "paperId": paper_id,
-                        "paperTitle": clean_title,
-                        "normalizedTitle": norm_title,
-                        "paperPdfUrl": final_pdf_url,
-                        "paperPdfFileName": final_pdf_name,
-                        "paperUpdatedAt": now,
-                    }
-                },
-            )
+            team_stu_set = {
+                "paperId": paper_id,
+                "paperTitle": clean_title,
+                "normalizedTitle": norm_title,
+                "paperPdfUrl": final_pdf_url,
+                "paperPdfFileName": final_pdf_name,
+                "paperLink": final_paper_link,
+                "paperUpdatedAt": now,
+            }
+            await db["students"].update_many({"rollNumber": {"$in": member_rolls}}, {"$set": team_stu_set})
+            await db["users"].update_many({"rollNumber": {"$in": member_rolls}}, {"$set": {"paperLink": final_paper_link}})
+
+            own_extra_updates = {}
+            if req.proposedTitle is not None:
+                own_extra_updates["proposedTitle"] = re.sub(r"\s+", " ", req.proposedTitle).strip()
+            if req.studentMentor is not None:
+                own_extra_updates["studentMentor"] = re.sub(r"\s+", " ", req.studentMentor).strip()
+            if own_extra_updates:
+                await db["students"].update_one({"rollNumber": roll}, {"$set": own_extra_updates})
+                await db["users"].update_one({"rollNumber": roll}, {"$set": own_extra_updates})
+
             if team:
                 await sync_team_tracking_snapshot(
                     db,
@@ -311,7 +324,7 @@ async def submit_my_paper(req: BasePaperSubmit, current_user: dict = Depends(get
                 )
 
             return {
-                "message": "Base paper title and PDF updated successfully.",
+                "message": "Base paper details saved successfully.",
                 "paper": {
                     "id": str(existing_my_paper.get("_id") or paper_id),
                     "paperId": paper_id,
@@ -328,6 +341,7 @@ async def submit_my_paper(req: BasePaperSubmit, current_user: dict = Depends(get
                     "pdfUrl": final_pdf_url,
                     "pdfFileName": final_pdf_name,
                     "pdfPublicId": final_pdf_public_id,
+                    "paperLink": final_paper_link,
                     "updatedAt": now,
                 }
             }
@@ -346,6 +360,7 @@ async def submit_my_paper(req: BasePaperSubmit, current_user: dict = Depends(get
                 "pdfFileName": final_pdf_name,
                 "pdfPublicId": final_pdf_public_id,
                 "pdfResourceType": final_pdf_res_type,
+                "paperLink": final_paper_link,
                 "uploadedByRoll": roll,
                 "uploadedByName": student["name"],
                 "createdAt": now,
@@ -366,11 +381,23 @@ async def submit_my_paper(req: BasePaperSubmit, current_user: dict = Depends(get
                         "normalizedTitle": norm_title,
                         "paperPdfUrl": final_pdf_url,
                         "paperPdfFileName": final_pdf_name,
+                        "paperLink": final_paper_link,
                         "paperSubmittedAt": now,
                         "paperUpdatedAt": now,
                     }
                 },
             )
+            await db["users"].update_many({"rollNumber": {"$in": member_rolls}}, {"$set": {"paperLink": final_paper_link}})
+
+            own_extra_updates = {}
+            if req.proposedTitle is not None:
+                own_extra_updates["proposedTitle"] = re.sub(r"\s+", " ", req.proposedTitle).strip()
+            if req.studentMentor is not None:
+                own_extra_updates["studentMentor"] = re.sub(r"\s+", " ", req.studentMentor).strip()
+            if own_extra_updates:
+                await db["students"].update_one({"rollNumber": roll}, {"$set": own_extra_updates})
+                await db["users"].update_one({"rollNumber": roll}, {"$set": own_extra_updates})
+
             if team:
                 await sync_team_tracking_snapshot(
                     db,
@@ -385,7 +412,7 @@ async def submit_my_paper(req: BasePaperSubmit, current_user: dict = Depends(get
                 )
 
             return {
-                "message": "Base paper title and PDF added successfully.",
+                "message": "Base paper details saved successfully.",
                 "paper": {
                     "id": str(res.inserted_id),
                     "paperId": paper_id,
@@ -402,6 +429,7 @@ async def submit_my_paper(req: BasePaperSubmit, current_user: dict = Depends(get
                     "pdfUrl": final_pdf_url,
                     "pdfFileName": final_pdf_name,
                     "pdfPublicId": final_pdf_public_id,
+                    "paperLink": final_paper_link,
                     "createdAt": now,
                     "updatedAt": now,
                 }

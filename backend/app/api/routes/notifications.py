@@ -30,11 +30,11 @@ async def get_deadline_notifications(
 
     if role in ("coordinator", "mentor"):
         coord_sections = current_user.get("assignedSections") or []
-        raw_confs, eligible_students = await asyncio.gather(
+        raw_confs, all_teams = await asyncio.gather(
             db.conferences.find({"status": {"$ne": "Archived"}}, conf_projection).to_list(None),
-            db.students.find(
-                {"status": "Active", "section": {"$in": coord_sections}},
-                {"rollNumber": 1, "_id": 1, "id": 1},
+            db.teams.find(
+                {"$or": [{"section": {"$in": coord_sections}}, {"sections": {"$in": coord_sections}}]},
+                {"teamId": 1, "teamName": 1, "section": 1, "sections": 1, "memberRolls": 1, "_id": 0},
             ).to_list(None) if coord_sections else asyncio.sleep(0, result=[]),
         )
 
@@ -52,14 +52,10 @@ async def get_deadline_notifications(
             return []
 
         conf_ids = [conf["id"] for conf in conferences]
-        rolls = [normalize_roll(s.get("rollNumber")) for s in eligible_students if s.get("rollNumber")]
-        app_docs, roll_to_team = await asyncio.gather(
-            db.applications.find(
-                {"conferenceId": {"$in": conf_ids}, "status": "Applied"},
-                {"conferenceId": 1, "rollNumber": 1, "studentId": 1, "teamId": 1, "_id": 0},
-            ).to_list(None),
-            resolve_student_teams_bulk(db, rolls) if rolls else asyncio.sleep(0, result={}),
-        )
+        app_docs = await db.applications.find(
+            {"conferenceId": {"$in": conf_ids}, "status": "Applied"},
+            {"conferenceId": 1, "rollNumber": 1, "teamId": 1, "_id": 0},
+        ).to_list(None)
 
         applied_by_conf = {}
         for a in app_docs:
@@ -67,26 +63,36 @@ async def get_deadline_notifications(
             bucket = applied_by_conf.setdefault(cid, set())
             if a.get("rollNumber"):
                 bucket.add(normalize_roll(a["rollNumber"]))
-            if a.get("studentId"):
-                bucket.add(str(a["studentId"]))
             if a.get("teamId"):
                 bucket.add(a["teamId"])
 
         alerts = []
         for conf in conferences:
             applied_ids = applied_by_conf.get(conf["id"], set())
-            unapplied_count = 0
-            for s in eligible_students:
-                r = normalize_roll(s.get("rollNumber"))
-                team_doc = roll_to_team.get(r)
-                tid = team_doc["teamId"] if team_doc else None
-                if (
-                    r in applied_ids
-                    or str(s.get("_id") or s.get("id")) in applied_ids
-                    or (tid and tid in applied_ids)
-                ):
+            target_secs = set(conf.get("targetSections") or [])
+            target_teams = set(conf.get("targetTeams") or [])
+
+            eligible_teams = []
+            for t in all_teams:
+                tid = t.get("teamId")
+                tname = t.get("teamName", "")
+                t_secs = set(t.get("sections") or ([t["section"]] if t.get("section") else []))
+                in_scope = (
+                    (conf.get("scope") == "global" and not target_secs and not target_teams)
+                    or (bool(target_secs) and bool(t_secs & target_secs))
+                    or (bool(target_teams) and (tid in target_teams or tname in target_teams))
+                )
+                if in_scope:
+                    eligible_teams.append(t)
+
+            unapplied_teams = 0
+            for t in eligible_teams:
+                tid = t.get("teamId")
+                rolls = [normalize_roll(r) for r in (t.get("memberRolls") or []) if normalize_roll(r)]
+                if (tid and tid in applied_ids) or any(r in applied_ids for r in rolls):
                     continue
-                unapplied_count += 1
+                unapplied_teams += 1
+
             remaining = get_time_remaining(conf["deadline"])
             alerts.append({
                 "id": f"alert-{conf['id']}",
@@ -95,9 +101,11 @@ async def get_deadline_notifications(
                 "fullName": conf["fullName"],
                 "deadline": conf["deadline"],
                 "remainingTime": remaining["text"],
-                "eligibleCount": len(eligible_students),
-                "unappliedCount": unapplied_count,
-                "message": f"{conf['shortName']} deadline closes in {remaining['text']}! {unapplied_count} student(s) still pending."
+                "eligibleCount": len(eligible_teams),
+                "unappliedCount": unapplied_teams,
+                "eligibleTeamsCount": len(eligible_teams),
+                "unappliedTeamsCount": unapplied_teams,
+                "message": f"{conf['shortName']} deadline closes in {remaining['text']}! {unapplied_teams} team(s) still pending."
             })
         return alerts
 

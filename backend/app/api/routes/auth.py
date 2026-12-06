@@ -181,6 +181,10 @@ async def login(req: LoginRequest):
         teamName=team_info.get("teamName") if team_info else user.get("teamName"),
         teamSerialNumber=str(team_info.get("serialNumber")) if team_info and team_info.get("serialNumber") is not None else user.get("teamSerialNumber"),
         teamMemberRolls=team_info.get("memberRolls") if team_info else None,
+        payslipLink=user.get("payslipLink", ""),
+        paperLink=user.get("paperLink", ""),
+        proposedTitle=user.get("proposedTitle", ""),
+        studentMentor=user.get("studentMentor", ""),
     )
 
     return LoginResponse(
@@ -219,6 +223,10 @@ async def get_my_profile(current_user: dict = Depends(get_current_user)):
         teamName=team_info.get("teamName") if team_info else current_user.get("teamName"),
         teamSerialNumber=str(team_info.get("serialNumber")) if team_info and team_info.get("serialNumber") is not None else current_user.get("teamSerialNumber"),
         teamMemberRolls=team_info.get("memberRolls") if team_info else None,
+        payslipLink=current_user.get("payslipLink", ""),
+        paperLink=current_user.get("paperLink", ""),
+        proposedTitle=current_user.get("proposedTitle", ""),
+        studentMentor=current_user.get("studentMentor", ""),
     )
 
 # =========================================================================

@@ -312,8 +312,10 @@ async def test_4_and_5_shared_conference_selection_proof_and_tracking_remarks():
 
         conf_trk = await client.get("/api/conferences/conf-ieee-1/tracking", headers=coord_hdrs)
         assert conf_trk.status_code == 200
-        fa_row = next(s for s in conf_trk.json()["students"] if s["rollNumber"] == "24471A05FA")
-        assert fa_row["status"] == "Applied"
+        assert "students" not in conf_trk.json()
+        team_row = next(t for t in conf_trk.json()["teams"] if t["teamName"] == "C5B1")
+        assert "24471A05FA" in team_row["memberRolls"]
+        assert team_row["status"] == "Applied"
 
         # Coordinator updates tracking statuses & remarks -> visible to both students and paper tracking API
         trk_res = await client.patch(

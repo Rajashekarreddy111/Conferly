@@ -112,4 +112,32 @@ export const studentsApi = {
       throw new Error(msg);
     }
   },
+
+  getMyDetails: async () => {
+    try {
+      const response = await apiClient.get('/students/me/details');
+      return response.data;
+    } catch (err) {
+      const msg = err.response?.data?.detail || err.message || 'Failed to fetch student details';
+      throw new Error(msg);
+    }
+  },
+
+  updateMyDetails: async ({ payslipLink, paperLink, proposedTitle, studentMentor }) => {
+    try {
+      const response = await apiClient.put('/students/me/details', {
+        payslipLink: payslipLink ?? '',
+        paperLink: paperLink ?? '',
+        proposedTitle: proposedTitle ?? '',
+        studentMentor: studentMentor ?? '',
+      });
+      return response.data;
+    } catch (err) {
+      const detail = err.response?.data?.detail;
+      const msg = Array.isArray(detail)
+        ? detail.map((d) => d.msg || d).join(' ')
+        : detail || err.message || 'Failed to save additional details';
+      throw new Error(msg);
+    }
+  },
 };

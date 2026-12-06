@@ -18,22 +18,23 @@ import {
   FileUp,
   Loader2,
   Users,
-  Compass,
-  MessageSquare,
+  Link2,
+  Save,
+  User,
 } from 'lucide-react';
 import { DashboardLayout } from '../../components/layout/DashboardLayout';
 import { LoadingSpinner } from '../../components/common/LoadingSpinner';
-import { Badge } from '../../components/common/Badge';
 import { papersApi } from '../../api/papersApi';
-import { conferencesApi } from '../../api/conferencesApi';
-import { teamsApi } from '../../api/teamsApi';
+import { studentsApi } from '../../api/studentsApi';
 import { resolveFileUrl } from '../../api/apiClient';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
 import { formatDate } from '../../utils/dateUtils';
 
+const URL_REGEX = /^https?:\/\/[^\s/$.?#].[^\s]*$/i;
+
 export const BasePaperTitle = () => {
-  const { user } = useAuth();
+  const { user, updateUser } = useAuth();
   const toast = useToast();
 
   const [loading, setLoading] = useState(true);
@@ -41,17 +42,24 @@ export const BasePaperTitle = () => {
   const [hasPaper, setHasPaper] = useState(false);
   const [paper, setPaper] = useState(null);
   const [team, setTeam] = useState(null);
-  const [tracking, setTracking] = useState(null);
-  const [conferences, setConferences] = useState([]);
-  const [selectedConfId, setSelectedConfId] = useState('');
-  const [savingConf, setSavingConf] = useState(false);
 
   // Form State
   const [titleInput, setTitleInput] = useState('');
+  const [paperLinkInput, setPaperLinkInput] = useState('');
   const [pdfFile, setPdfFile] = useState(null);
   const [isEditing, setIsEditing] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [copied, setCopied] = useState(false);
+
+  // Additional Project & Paper Details (Base Paper Link, Proposed Title, Student Mentor)
+  const [extraForm, setExtraForm] = useState({
+    paperLink: user?.paperLink || '',
+    proposedTitle: user?.proposedTitle || '',
+    studentMentor: user?.studentMentor || '',
+    payslipLink: user?.payslipLink || '',
+  });
+  const [savingExtra, setSavingExtra] = useState(false);
+  const [extraError, setExtraError] = useState('');
 
   const studentDisplayName = user?.name || user?.studentName || user?.rollNumber || 'Student';
 
@@ -59,21 +67,26 @@ export const BasePaperTitle = () => {
     setLoading(true);
     setErrorMsg('');
     try {
-      const [data, confList] = await Promise.all([
+      const [data, detailsData] = await Promise.all([
         papersApi.getMyPaper(),
-        conferencesApi.getConferences('student').catch(() => []),
+        studentsApi.getMyDetails().catch(() => null),
       ]);
       setHasPaper(data.hasPaper);
       setPaper(data.paper);
       setTeam(data.team || null);
-      setTracking(data.tracking || null);
-      setConferences(Array.isArray(confList) ? confList : []);
-      setSelectedConfId(data.tracking?.selectedConferenceId || '');
       if (data.hasPaper && data.paper) {
         setTitleInput(data.paper.title);
+        setPaperLinkInput(data.paper.paperLink || '');
       } else {
         setTitleInput('');
+        setPaperLinkInput(detailsData?.paperLink || '');
       }
+      setExtraForm({
+        paperLink: detailsData?.paperLink || data.paper?.paperLink || user?.paperLink || '',
+        proposedTitle: detailsData?.proposedTitle || user?.proposedTitle || '',
+        studentMentor: detailsData?.studentMentor || user?.studentMentor || '',
+        payslipLink: detailsData?.payslipLink || user?.payslipLink || '',
+      });
       setPdfFile(null);
     } catch (err) {
       toast.error(err.message || 'Failed to load paper details');
@@ -108,6 +121,7 @@ export const BasePaperTitle = () => {
   const handleSubmit = async (e) => {
     e.preventDefault();
     const cleanTitle = titleInput.trim();
+    const cleanPaperLink = paperLinkInput.trim();
 
     if (!cleanTitle) {
       setErrorMsg('Please enter a base paper title.');
@@ -121,10 +135,14 @@ export const BasePaperTitle = () => {
       setErrorMsg('Paper title cannot exceed 400 characters.');
       return;
     }
+    if (cleanPaperLink && !URL_REGEX.test(cleanPaperLink)) {
+      setErrorMsg('Base paper link must be a valid URL starting with http:// or https://.');
+      return;
+    }
 
     const hasExistingPdf = Boolean(paper?.pdfUrl);
-    if (!pdfFile && !hasExistingPdf) {
-      setErrorMsg('Uploading your Base Paper PDF document is mandatory.');
+    if (!pdfFile && !hasExistingPdf && !cleanPaperLink) {
+      setErrorMsg('Please upload your Base Paper PDF document or enter a valid Base Paper Link.');
       return;
     }
 
@@ -154,22 +172,24 @@ export const BasePaperTitle = () => {
         pdfFileName,
         pdfPublicId,
         pdfResourceType,
+        paperLink: cleanPaperLink,
       };
 
       const res = hasPaper
         ? await papersApi.updateMyPaper(payload)
         : await papersApi.submitMyPaper(payload);
 
-      toast.success(res.message || 'Base paper title and PDF saved successfully!');
+      toast.success(res.message || 'Base paper details saved successfully!');
       setHasPaper(true);
       setPaper(res.paper);
       if (res.team) setTeam(res.team);
-      if (res.tracking) setTracking(res.tracking);
+      setExtraForm((prev) => ({ ...prev, paperLink: res.paper?.paperLink || cleanPaperLink }));
+      updateUser({ paperLink: res.paper?.paperLink || cleanPaperLink });
       setPdfFile(null);
       setIsEditing(false);
       setErrorMsg('');
     } catch (err) {
-      const msg = err.message || 'Failed to save base paper title & PDF';
+      const msg = err.message || 'Failed to save base paper details';
       setErrorMsg(msg);
       toast.error(msg);
     } finally {
@@ -177,22 +197,48 @@ export const BasePaperTitle = () => {
     }
   };
 
-  const handleSelectConference = async (e) => {
+  const handleSaveExtraDetails = async (e) => {
     e.preventDefault();
-    if (!team?.teamId) return;
-    if (!selectedConfId) {
-      toast.error('Please choose a conference from the dropdown first.');
+    const cleanPaperUrl = extraForm.paperLink.trim();
+    const cleanProposed = extraForm.proposedTitle.trim();
+    const cleanMentor = extraForm.studentMentor.trim();
+
+    if (cleanPaperUrl && !URL_REGEX.test(cleanPaperUrl)) {
+      setExtraError('Base Paper Link must be a valid URL starting with http:// or https://');
       return;
     }
-    setSavingConf(true);
+
+    setExtraError('');
+    setSavingExtra(true);
     try {
-      const updated = await teamsApi.selectTeamConference(team.teamId, selectedConfId);
-      setTracking(updated?.tracking || updated);
-      toast.success(`Selected conference updated for Team ${team.teamName}!`);
+      const res = await studentsApi.updateMyDetails({
+        payslipLink: extraForm.payslipLink || user?.payslipLink || '',
+        paperLink: cleanPaperUrl,
+        proposedTitle: cleanProposed,
+        studentMentor: cleanMentor,
+      });
+      setExtraForm((prev) => ({
+        ...prev,
+        paperLink: res.paperLink || '',
+        proposedTitle: res.proposedTitle || '',
+        studentMentor: res.studentMentor || '',
+      }));
+      setPaperLinkInput(res.paperLink || '');
+      if (paper) {
+        setPaper((prev) => (prev ? { ...prev, paperLink: res.paperLink || '' } : prev));
+      }
+      updateUser({
+        paperLink: res.paperLink || '',
+        proposedTitle: res.proposedTitle || '',
+        studentMentor: res.studentMentor || '',
+      });
+      toast.success(res.message || 'Paper Link, Proposed Title & Mentor saved!');
     } catch (err) {
-      toast.error(err.message || 'Failed to update shared conference selection');
+      const msg = err.message || 'Failed to save project details';
+      setExtraError(msg);
+      toast.error(msg);
     } finally {
-      setSavingConf(false);
+      setSavingExtra(false);
     }
   };
 
@@ -352,12 +398,49 @@ export const BasePaperTitle = () => {
                           <span>View PDF</span>
                           <ExternalLink className="w-3.5 h-3.5" />
                         </a>
+                      ) : paper.paperLink ? (
+                        <a
+                          href={paper.paperLink}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-300 border border-emerald-500/40 text-xs font-semibold transition-all shrink-0"
+                        >
+                          <span>Open Link</span>
+                          <ExternalLink className="w-3.5 h-3.5" />
+                        </a>
                       ) : (
                         <span className="text-xs text-amber-400 font-medium">
-                          PDF not uploaded yet — click Edit to upload
+                          PDF or link not added yet — click Edit
                         </span>
                       )}
                     </div>
+
+                    {paper.paperLink && (
+                      <div className="p-3 rounded-xl bg-jet-850 border border-jet-700/70 flex items-center justify-between gap-3">
+                        <div className="min-w-0">
+                          <span className="text-[10px] uppercase font-bold text-slate-400 block">
+                            Entered Base Paper Link
+                          </span>
+                          <a
+                            href={paper.paperLink}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="text-xs text-cerulean-400 hover:underline truncate block mt-0.5"
+                          >
+                            {paper.paperLink}
+                          </a>
+                        </div>
+                        <a
+                          href={paper.paperLink}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="text-cerulean-400 hover:text-cerulean-300 shrink-0"
+                          title="Open Entered Base Paper Link"
+                        >
+                          <ExternalLink className="w-4 h-4" />
+                        </a>
+                      </div>
+                    )}
 
                     {/* Metadata chips */}
                     <div className="pt-2 grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -405,6 +488,7 @@ export const BasePaperTitle = () => {
                     <button
                       onClick={() => {
                         setTitleInput(paper.title || '');
+                        setPaperLinkInput(paper.paperLink || extraForm.paperLink || '');
                         setPdfFile(null);
                         setErrorMsg('');
                         setIsEditing(true);
@@ -412,7 +496,7 @@ export const BasePaperTitle = () => {
                       className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-xs sm:text-sm font-semibold text-white bg-jet-800 hover:bg-jet-750 border border-jet-600 transition-all shadow-sm"
                     >
                       <Edit3 className="w-4 h-4 text-cerulean-400" />
-                      <span>Edit Title & PDF</span>
+                      <span>Edit Title, Link &amp; PDF</span>
                     </button>
                   </div>
                 </div>
@@ -426,7 +510,7 @@ export const BasePaperTitle = () => {
                   <div className="flex items-center justify-between">
                     <h2 className="text-lg font-bold text-white flex items-center gap-2">
                       <Sparkles className="w-5 h-5 text-cerulean-400" />
-                      {isEditing ? 'Edit Base Paper Title & PDF' : 'Add Your Base Paper Title & PDF'}
+                      {isEditing ? 'Edit Base Paper Title, Link & PDF' : 'Add Your Base Paper Title, Link & PDF'}
                     </h2>
                     {isEditing && (
                       <button
@@ -435,6 +519,7 @@ export const BasePaperTitle = () => {
                         onClick={() => {
                           setIsEditing(false);
                           setTitleInput(paper?.title || '');
+                          setPaperLinkInput(paper?.paperLink || '');
                           setPdfFile(null);
                           setErrorMsg('');
                         }}
@@ -445,7 +530,7 @@ export const BasePaperTitle = () => {
                     )}
                   </div>
                   <p className="mt-1.5 text-xs sm:text-sm text-slate-400 leading-relaxed">
-                    Enter your exact base research paper title and upload the base paper PDF document. Both fields are mandatory and visible to your Coordinator and Admin.
+                    Enter your exact base research paper title, base paper link (URL), and/or upload the PDF document for faculty review and Excel export.
                   </p>
                 </div>
 
@@ -473,6 +558,24 @@ export const BasePaperTitle = () => {
                         {titleInput.length} / 400
                       </span>
                     </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-300 uppercase tracking-wider mb-2 flex items-center gap-1.5">
+                      <Link2 className="w-3.5 h-3.5 text-cerulean-400" />
+                      Base Paper Link (paperLink)
+                    </label>
+                    <input
+                      type="url"
+                      value={paperLinkInput}
+                      onChange={(e) => {
+                        setPaperLinkInput(e.target.value);
+                        if (errorMsg) setErrorMsg('');
+                      }}
+                      placeholder="https://ieeexplore.ieee.org/... or Springer / Google Drive / DOI link"
+                      className="w-full px-4 py-3 rounded-xl bg-jet-950 border border-jet-700 text-white placeholder-slate-500 text-sm focus:outline-none focus:border-cerulean-500 focus:ring-1 focus:ring-cerulean-500 transition-all"
+                      disabled={submitting}
+                    />
                   </div>
 
                   {/* Mandatory Base Paper PDF Upload */}
@@ -554,6 +657,7 @@ export const BasePaperTitle = () => {
                         onClick={() => {
                           setIsEditing(false);
                           setTitleInput(paper?.title || '');
+                          setPaperLinkInput(paper?.paperLink || '');
                           setPdfFile(null);
                           setErrorMsg('');
                         }}
@@ -565,17 +669,17 @@ export const BasePaperTitle = () => {
                     )}
                     <button
                       type="submit"
-                      disabled={submitting || !titleInput.trim() || (!pdfFile && !paper?.pdfUrl)}
+                      disabled={submitting || !titleInput.trim() || (!pdfFile && !paper?.pdfUrl && !paperLinkInput.trim())}
                       className="inline-flex items-center justify-center gap-2 px-6 py-2.5 rounded-xl text-xs sm:text-sm font-semibold text-white bg-cerulean-600 hover:bg-cerulean-500 disabled:opacity-50 disabled:cursor-not-allowed transition-all shadow-glow-cerulean"
                     >
                       {submitting ? (
                         <>
                           <Loader2 className="w-4 h-4 animate-spin" />
-                          <span>Uploading PDF & Saving...</span>
+                          <span>Saving Base Paper...</span>
                         </>
                       ) : (
                         <>
-                          <span>{isEditing ? 'Save Changes' : 'Add Base Paper Title & PDF'}</span>
+                          <span>{isEditing ? 'Save Changes' : 'Save Base Paper'}</span>
                           <ArrowRight className="w-4 h-4" />
                         </>
                       )}
@@ -585,95 +689,112 @@ export const BasePaperTitle = () => {
               </div>
             )}
 
-            {/* Shared Team Target Conference & Tracking Card */}
-            {team && (
-              <div className="bg-jet-900 border border-jet-700/60 rounded-2xl p-6 shadow-card-dark space-y-4">
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-jet-800 pb-4">
-                  <div className="flex items-center gap-2.5">
-                    <Compass className="w-5 h-5 text-cerulean-400" />
-                    <div>
-                      <h3 className="text-base font-bold text-white">
-                        Shared Target Conference & Tracking ({team.teamName})
-                      </h3>
-                      <p className="text-xs text-slate-400">
-                        Either team member can select the shared target conference and view faculty tracking updates.
-                      </p>
-                    </div>
+            {/* Project & Paper Additional Details (Base Paper Link, Proposed Title & Student Mentor) */}
+            <div className="bg-jet-900 border border-jet-700/60 rounded-2xl p-6 shadow-card-dark space-y-4">
+              <div className="border-b border-jet-800 pb-3">
+                <h3 className="text-base font-bold text-white flex items-center gap-2">
+                  <Link2 className="w-5 h-5 text-cerulean-400" />
+                  Project &amp; Paper Additional Details
+                </h3>
+                <p className="text-xs text-slate-400 mt-0.5">
+                  Add or update your Base Paper Link (exported under Basepaper link in coordinator Excel), Proposed Title, and Student Mentor.
+                </p>
+              </div>
+
+              {extraError && (
+                <div className="p-3 rounded-xl bg-neonrose-950/50 border border-neonrose-500/40 text-xs text-neonrose-200 flex items-center gap-2">
+                  <AlertCircle className="w-4 h-4 text-neonrose-400 shrink-0" />
+                  <span>{extraError}</span>
+                </div>
+              )}
+
+              <form onSubmit={handleSaveExtraDetails} className="space-y-4">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-300 mb-1.5 flex items-center gap-1.5">
+                    <Link2 className="w-3.5 h-3.5 text-cerulean-400" />
+                    Base Paper Link (paperLink)
+                  </label>
+                  <div className="flex gap-2">
+                    <input
+                      type="url"
+                      value={extraForm.paperLink}
+                      onChange={(e) => {
+                        setExtraForm((prev) => ({ ...prev, paperLink: e.target.value }));
+                        if (extraError) setExtraError('');
+                      }}
+                      placeholder="https://ieeexplore.ieee.org/... or research paper URL"
+                      disabled={savingExtra}
+                      className="flex-1 px-3.5 py-2.5 bg-jet-950 border border-jet-700 rounded-xl text-xs sm:text-sm text-white placeholder-slate-500 focus:outline-none focus:border-cerulean-500 transition-colors"
+                    />
+                    {extraForm.paperLink.trim() && URL_REGEX.test(extraForm.paperLink.trim()) && (
+                      <a
+                        href={extraForm.paperLink.trim()}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="px-3 py-2 rounded-xl bg-jet-800 hover:bg-jet-750 text-cerulean-300 border border-jet-600 text-xs font-semibold inline-flex items-center gap-1 shrink-0"
+                      >
+                        <ExternalLink className="w-3.5 h-3.5" />
+                        Open
+                      </a>
+                    )}
                   </div>
-                  {tracking?.submissionStatus && <Badge status={tracking.submissionStatus} />}
                 </div>
 
-                <form onSubmit={handleSelectConference} className="flex flex-col sm:flex-row gap-3 items-stretch sm:items-end">
-                  <div className="flex-1">
-                    <label className="block text-xs font-semibold text-slate-300 mb-1.5">
-                      Selected Target Conference (Team-Wide)
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-300 mb-1.5 flex items-center gap-1.5">
+                      <GraduationCap className="w-3.5 h-3.5 text-cerulean-400" />
+                      Proposed Title
                     </label>
-                    <select
-                      value={selectedConfId}
-                      onChange={(e) => setSelectedConfId(e.target.value)}
-                      disabled={savingConf}
-                      className="w-full px-3.5 py-2.5 rounded-xl bg-jet-950 border border-jet-700 text-sm text-white focus:outline-none focus:border-cerulean-500"
-                    >
-                      <option value="">-- Select Target Conference --</option>
-                      {conferences.map((c) => (
-                        <option key={c.id} value={c.id}>
-                          {c.shortName} — {c.fullName}
-                        </option>
-                      ))}
-                    </select>
+                    <input
+                      type="text"
+                      maxLength={400}
+                      value={extraForm.proposedTitle}
+                      onChange={(e) => setExtraForm((prev) => ({ ...prev, proposedTitle: e.target.value }))}
+                      placeholder="Enter your proposed project title..."
+                      disabled={savingExtra}
+                      className="w-full px-3.5 py-2.5 bg-jet-950 border border-jet-700 rounded-xl text-xs sm:text-sm text-white placeholder-slate-500 focus:outline-none focus:border-cerulean-500 transition-colors"
+                    />
                   </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-300 mb-1.5 flex items-center gap-1.5">
+                      <User className="w-3.5 h-3.5 text-cerulean-400" />
+                      Student Mentor
+                    </label>
+                    <input
+                      type="text"
+                      maxLength={150}
+                      value={extraForm.studentMentor}
+                      onChange={(e) => setExtraForm((prev) => ({ ...prev, studentMentor: e.target.value }))}
+                      placeholder="e.g. Dr. A. Rajesh Kumar"
+                      disabled={savingExtra}
+                      className="w-full px-3.5 py-2.5 bg-jet-950 border border-jet-700 rounded-xl text-xs sm:text-sm text-white placeholder-slate-500 focus:outline-none focus:border-cerulean-500 transition-colors"
+                    />
+                  </div>
+                </div>
+
+                <div className="flex justify-end pt-2 border-t border-jet-800">
                   <button
                     type="submit"
-                    disabled={savingConf || !selectedConfId}
-                    className="px-5 py-2.5 rounded-xl bg-cerulean-600 hover:bg-cerulean-500 text-white text-xs font-semibold transition-all disabled:opacity-50 shrink-0"
+                    disabled={savingExtra}
+                    className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs sm:text-sm font-semibold transition-all disabled:opacity-50"
                   >
-                    {savingConf ? 'Saving...' : 'Save Shared Conference'}
+                    {savingExtra ? (
+                      <>
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                        <span>Saving Details...</span>
+                      </>
+                    ) : (
+                      <>
+                        <Save className="w-4 h-4" />
+                        <span>Save Paper Link, Proposed Title &amp; Mentor</span>
+                      </>
+                    )}
                   </button>
-                </form>
-
-                {tracking && (
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-2">
-                    <div className="p-3 rounded-xl bg-jet-950/60 border border-jet-800">
-                      <span className="text-[10px] uppercase text-slate-400 font-bold block">Submission</span>
-                      <div className="mt-1"><Badge status={tracking.submissionStatus || 'Not Started'} /></div>
-                    </div>
-                    <div className="p-3 rounded-xl bg-jet-950/60 border border-jet-800">
-                      <span className="text-[10px] uppercase text-slate-400 font-bold block">Review</span>
-                      <div className="mt-1"><Badge status={tracking.reviewStatus || 'Pending'} /></div>
-                    </div>
-                    <div className="p-3 rounded-xl bg-jet-950/60 border border-jet-800">
-                      <span className="text-[10px] uppercase text-slate-400 font-bold block">Approval</span>
-                      <div className="mt-1"><Badge status={tracking.approvalStatus || 'Pending'} /></div>
-                    </div>
-                    <div className="p-3 rounded-xl bg-jet-950/60 border border-jet-800">
-                      <span className="text-[10px] uppercase text-slate-400 font-bold block">Publication</span>
-                      <div className="mt-1"><Badge status={tracking.publicationStatus || 'Pending'} /></div>
-                    </div>
-                  </div>
-                )}
-
-                {(tracking?.coordinatorRemarks || tracking?.adminRemarks) && (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
-                    {tracking?.coordinatorRemarks && (
-                      <div className="p-3 rounded-xl bg-jet-950/60 border border-jet-800 text-xs">
-                        <span className="text-[10px] uppercase font-bold text-cerulean-300 flex items-center gap-1 mb-1">
-                          <MessageSquare className="w-3 h-3" /> Coordinator Remarks
-                        </span>
-                        <p className="text-slate-200">{tracking.coordinatorRemarks}</p>
-                      </div>
-                    )}
-                    {tracking?.adminRemarks && (
-                      <div className="p-3 rounded-xl bg-jet-950/60 border border-jet-800 text-xs">
-                        <span className="text-[10px] uppercase font-bold text-purple-300 flex items-center gap-1 mb-1">
-                          <MessageSquare className="w-3 h-3" /> Admin Remarks
-                        </span>
-                        <p className="text-slate-200">{tracking.adminRemarks}</p>
-                      </div>
-                    )}
-                  </div>
-                )}
-              </div>
-            )}
+                </div>
+              </form>
+            </div>
           </div>
         )}
       </div>
